@@ -79,6 +79,14 @@ local function ask_hidden()
     end)
 end
 
+local function rssi_label(r)
+  if not r or r == 0 then return "" end
+  if r >= -55 then return "Excellent"
+  elseif r >= -67 then return "Good"
+  elseif r >= -76 then return "Fair"
+  else return "Weak" end
+end
+
 local function draw_status(g, W, m, y)
   local st = C.wifi.status() or {}
   local h = 86
@@ -89,8 +97,11 @@ local function draw_status(g, W, m, y)
     g:text(m + 16, y + 10, W - 2 * m - 32, 30, "Wi-Fi is off", { font = bf })
     g:text(m + 16, y + 48, W - 2 * m - 32, 24, "Turn it on here or in the top bar", { font = sf })
   elseif st.connected then
+    local q = rssi_label(st.rssi)
+    local mode = st.power_save and "Power Save" or "Max Power"
+    local info = (st.ip and ("IP " .. st.ip .. " · ") or "") .. tostring(st.rssi or "?") .. " dBm" .. (q ~= "" and (" (" .. q .. ")") or "") .. " · " .. mode
     g:text(m + 16, y + 10, W - 2 * m - 80, 30, "Connected: " .. (st.ssid or "?"), { font = bf })
-    g:text(m + 16, y + 48, W - 2 * m - 80, 24, (st.ip and ("IP " .. st.ip .. " · ") or "") .. (st.rssi or "?") .. " dBm", { font = sf })
+    g:text(m + 16, y + 48, W - 2 * m - 80, 24, info, { font = sf })
     signal_bars(g, W - m - 52, y + 28, st.rssi or -90, 15)
   else
     g:text(m + 16, y + 10, W - 2 * m - 32, 30, "Not connected", { font = bf })
@@ -176,16 +187,27 @@ local function draw_list(g, W, H)
   button(g, W - m - bw, m, bw, 48, done and "Rescan" or "scanning…", scan)
   button(g, W - m - 2 * bw - 10, m, bw, 48, "Hidden", ask_hidden)
   local y = draw_status(g, W, m, m + 60) + 10
+  local st = C.wifi.status() or {}
   do
     local cfg = C.ha.config() or {}
     local hf = C.fonts:size(17, { bold = true })
-    g:rect(m, y, W - 2 * m, 40, { radius = 10, line_width = 2 })
-    g:text(m + 14, y, W - 2 * m - 28, 40, "Home Assistant remote: " .. (cfg.status or "?") .. "  ›",
+    local ps_w = W > 500 and 196 or 162
+    local ha_w = W - 2 * m - ps_w - 8
+    g:rect(m, y, ha_w, 40, { radius = 10, line_width = 2 })
+    g:text(m + 14, y, ha_w - 28, 40, "HA Remote: " .. (cfg.status or "?") .. "  ›",
       { font = hf, valign = "middle" })
-    zone(m, y, W - 2 * m, 40, function() view = "ha"; message = nil end)
+    zone(m, y, ha_w, 40, function() view = "ha"; message = nil end)
+    local is_ps = st.power_save and true or false
+    g:rect(m + ha_w + 8, y, ps_w, 40, { radius = 10, line_width = 2, fill = not is_ps and true or nil })
+    g:text(m + ha_w + 8, y, ps_w, 40, is_ps and "Power Save" or "Max Power (20dBm)",
+      { font = C.fonts:size(15, { bold = true }), align = "center", valign = "middle", color = not is_ps and 0 or 15 })
+    zone(m + ha_w + 8, y, ps_w, 40, function()
+      local next_ps = not is_ps
+      C.wifi:set_power_save(next_ps)
+      message = next_ps and "Power Save enabled (lower draw, slower Wi-Fi)." or "Max Power enabled (best signal & speed)."
+    end)
     y = y + 50
   end
-  local st = C.wifi.status() or {}
   if st.enabled == false then
     button(g, m, y, W - 2 * m, 56, "Turn on Wi-Fi", function()
       C.wifi:enable(true)

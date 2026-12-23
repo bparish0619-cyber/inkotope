@@ -43,6 +43,7 @@ static std::vector<Network> g_networks;        // custom networks (excluding the
 static std::string g_portal_ssid, g_portal_pw;
 static std::vector<SeenNetwork> g_seen;        // last scan result
 static bool g_scanning = false;                // custom scan in progress
+static bool g_power_save = false;              // default false = WIFI_PS_NONE (best signal/latency)
 static uint32_t g_scan_since = 0;
 static uint32_t g_scan_done_at = 0;            // millis() of the last finished scan (0 = never)
 static const int MAX_NETWORKS = 8;
@@ -53,11 +54,20 @@ static volatile bool g_own_scan = false;       // we started the active scan
 static std::vector<SeenNetwork> g_raw;         // populated in the event task
 static volatile bool g_raw_ready = false;
 
+static void apply_rf_() {
+  esp_wifi_set_ps(g_power_save ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+  // 80 = 20.0 dBm max TX power (units of 0.25 dBm) for best 2.4 GHz link margin
+  esp_wifi_set_max_tx_power(80);
+}
+
 static void nvs_load_() {
   g_networks.clear();
   nvs_handle_t h;
   if (nvs_open("inkwifi", NVS_READONLY, &h) != ESP_OK)
     return;
+  uint8_t ps = 0;
+  if (nvs_get_u8(h, "powersave", &ps) == ESP_OK)
+    g_power_save = (ps != 0);
   size_t n = 0;
   if (nvs_get_blob(h, "networks", nullptr, &n) == ESP_OK && n > 0 && n < 4096) {
     std::string b(n, '\0');
@@ -166,6 +176,7 @@ void wifi_boot() {
     g_portal_pw = std::string(ap.get_password().c_str(), ap.get_password().size());
   }
   nvs_load_();
+  apply_rf_();
   if (!g_networks.empty())
     apply_(false);
 #endif
@@ -188,6 +199,36 @@ std::string wifi_ip() {
 #endif
 }
 
+int wifi_rssi() {
+#ifdef INK_WIFI
+  auto *w = wifi::global_wifi_component;
+  if (w == nullptr || !w->is_connected())
+    return 0;
+  wifi_ap_record_t ap{};
+  if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+    return (int) ap.rssi;
+  return 0;
+#else
+  return -52;
+#endif
+}
+
+bool wifi_power_save() { return g_power_save; }
+
+void wifi_set_power_save(bool on) {
+  g_power_save = on;
+#ifdef INK_WIFI
+  nvs_handle_t h;
+  if (nvs_open("inkwifi", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u8(h, "powersave", on ? 1 : 0);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+  apply_rf_();
+  ESP_LOGI(TAG, "Wi-Fi power save: %s", on ? "MIN_MODEM" : "NONE (max performance)");
+#endif
+}
+
 bool wifi_enabled() {
 #ifdef INK_WIFI
   auto *w = wifi::global_wifi_component;
@@ -206,6 +247,7 @@ void wifi_set_enabled(bool on) {
   if (on) {
     w->enable();     // reloads only the setup portal network...
     apply_(false);   // ...so re-add the custom networks
+    apply_rf_();
 #ifdef USE_API
     if (api::global_api_server != nullptr)
       api::global_api_server->set_reboot_timeout(15 * 60 * 1000);
@@ -326,11 +368,13 @@ static int l_wifi_results(lua_State *L) {
   return 2;
 }
 
-// sys.wifi_status() -> { connected=, ssid=, ip=, rssi= }
+// sys.wifi_status() -> { enabled=, connected=, ssid=, ip=, rssi=, power_save= }
 static int l_wifi_status(lua_State *L) {
-  lua_createtable(L, 0, 5);
+  lua_createtable(L, 0, 6);
   lua_pushboolean(L, wifi_enabled());
   lua_setfield(L, -2, "enabled");
+  lua_pushboolean(L, wifi_power_save());
+  lua_setfield(L, -2, "power_save");
 #ifdef INK_WIFI
   auto *w = wifi::global_wifi_component;
   bool c = w != nullptr && w->is_connected();
@@ -340,7 +384,7 @@ static int l_wifi_status(lua_State *L) {
     char b[wifi::SSID_BUFFER_SIZE];
     lua_pushstring(L, w->wifi_ssid_to(b));
     lua_setfield(L, -2, "ssid");
-    lua_pushinteger(L, w->wifi_rssi());
+    lua_pushinteger(L, wifi_rssi());
     lua_setfield(L, -2, "rssi");
     auto ips = w->get_ip_addresses();
     for (auto &ip : ips) {
@@ -355,11 +399,11 @@ static int l_wifi_status(lua_State *L) {
 #else
   lua_pushboolean(L, 1);
   lua_setfield(L, -2, "connected");
-  lua_pushstring(L, "FRITZ!Box 7590 KL");
+  lua_pushstring(L, "Home-WiFi");
   lua_setfield(L, -2, "ssid");
   lua_pushinteger(L, -48);
   lua_setfield(L, -2, "rssi");
-  lua_pushstring(L, "192.168.178.57");
+  lua_pushstring(L, "192.168.1.57");
   lua_setfield(L, -2, "ip");
 #endif
   return 1;
@@ -468,11 +512,31 @@ static int l_wifi_enable(lua_State *L) {
   return 1;
 }
 
+// sys.wifi_rssi() -> int (dBm, 0 if disconnected)
+static int l_wifi_rssi(lua_State *L) {
+  lua_pushinteger(L, wifi_rssi());
+  return 1;
+}
+
+// sys.wifi_ps_get() -> bool (true = power save, false = max performance)
+static int l_wifi_ps_get(lua_State *L) {
+  lua_pushboolean(L, wifi_power_save());
+  return 1;
+}
+
+// sys.wifi_ps_set(bool)
+static int l_wifi_ps_set(lua_State *L) {
+  wifi_set_power_save(lua_toboolean(L, 1));
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
 void wifi_register(lua_State *L) {
   static const luaL_Reg F[] = {{"wifi_scan", l_wifi_scan},     {"wifi_results", l_wifi_results},
                                {"wifi_status", l_wifi_status}, {"wifi_saved", l_wifi_saved},
                                {"wifi_save", l_wifi_save},     {"wifi_forget", l_wifi_forget},
-                               {"wifi_enable", l_wifi_enable},
+                               {"wifi_enable", l_wifi_enable}, {"wifi_rssi", l_wifi_rssi},
+                               {"wifi_ps_get", l_wifi_ps_get}, {"wifi_ps_set", l_wifi_ps_set},
                                {nullptr, nullptr}};
   luaL_setfuncs(L, F, 0);
 }

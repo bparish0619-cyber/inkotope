@@ -180,9 +180,20 @@ class InkApp : public Component {
   // Local Wi-Fi IP address ("192.168.…", empty when disconnected) and last web file-browser action
   std::string local_ip() const;
   const std::string &web_last() const;
-  // Wi-Fi on/off (quick bar)
+  // Wi-Fi on/off and RF mode (quick bar / Settings / diagnostics)
   bool wifi_on() const;
   void wifi_toggle();
+  int wifi_rssi() const;
+  bool wifi_power_save() const;
+  void wifi_set_power_save(bool on);
+  // BLE OTA GATT server (Settings -> Wireless)
+  bool ble_ota_start();
+  void ble_ota_stop();
+  bool ble_ota_active() const;
+  int ble_ota_state() const;
+  int ble_ota_pct() const;
+  std::string ble_ota_status() const;
+  void ble_ota_gap_event(int event, void *param);
   // Finger stroke for handwriting: start on down, append on move; "up" event receives it as points
   void stroke_begin(int x, int y) {
     this->stroke_.clear();
@@ -281,6 +292,8 @@ class InkApp : public Component {
   std::string return_to_;
   void add_sd_apps_(std::vector<AppInfo> &list);
 };
+
+InkApp *inkapp_current();
 
 }  // namespace inkapp
 }  // namespace esphome

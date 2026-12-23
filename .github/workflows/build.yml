@@ -63,6 +63,7 @@ jobs:
           mkdir -p site/firmware
           cp -r docs/. site/
           cp out/inkotope.factory.bin site/firmware/inkotope.bin
+          cp out/inkotope.ota.bin site/firmware/inkotope.ota.bin
           # Version in the installer manifest: tag name, or the version from the latest tag plus the commit
           VERSION="${GITHUB_REF_NAME#v}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then

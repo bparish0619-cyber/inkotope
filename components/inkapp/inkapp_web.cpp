@@ -3,17 +3,22 @@
 #include "inkapp.h"
 #include "inkapp_sd.h"
 #include "inkapp_web.h"
+#include "inkapp_wifi.h"
 
 #include <algorithm>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/components/json/json_util.h"
 
 #if defined(USE_ESP32) && defined(USE_WEBSERVER)
 #include "esphome/components/web_server_base/web_server_base.h"
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#ifdef USE_WIFI
+#include <esp_wifi.h>
+#endif
 #define INK_WEB 1
 #endif
 
@@ -61,6 +66,17 @@ button.solid{background:#111;color:#fff}
 #drop.on{background:#e8e8e2}
 #log div{padding:4px 0;font-size:15px}.err{color:#b00}
 progress{width:100%;height:14px}
+.card input[type=text],.card input[type=password],.card select{font:inherit;padding:6px 10px;border:2px solid #111;border-radius:10px;background:#fff;box-sizing:border-box}
+.ai-grid{display:grid;grid-template-columns:150px 1fr auto;gap:8px;align-items:center;margin-top:8px}
+.ai-grid input{width:100%}
+.ai-grid button{font:inherit;font-size:13px;border:2px solid #111;background:#fff;border-radius:8px;padding:5px 10px;cursor:pointer}
+@media(max-width:600px){.ai-grid{grid-template-columns:1fr}}
+.ai-models{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:10px}
+.ai-models label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#333}
+.ai-models input{width:100%;font-size:14px}
+.badge-ok{display:inline-block;padding:1px 7px;border:1px solid #111;border-radius:6px;background:#111;color:#fff;font-size:12px}
+.badge-no{display:inline-block;padding:1px 7px;border:1px solid #999;border-radius:6px;color:#666;font-size:12px}
+#aiSave{margin-top:10px;font:inherit;border:2px solid #111;background:#111;color:#fff;border-radius:10px;padding:7px 16px;cursor:pointer}
 small{color:#555}
 </style></head><body>
 <header>
@@ -75,6 +91,7 @@ small{color:#555}
     <button onclick="go('/')">Card</button>
     <button onclick="go('/books')">Books</button>
     <button onclick="go('/photos')">Photos</button>
+    <button onclick="go('/notes')">Notes</button>
     <button onclick="go('/apps')">Apps</button>
     <button onclick="newFolder()">+ Folder</button>
   </div>
@@ -105,6 +122,36 @@ small{color:#555}
   <div id="todoList"></div>
   <div id="todoNew"><input id="todoInput" placeholder="New item …" maxlength="300"><button onclick="addTodo()">Add</button></div>
   <div id="todoBtns"><button onclick="cleanTodos()">Remove done</button></div>
+</div>
+<div class="card" id="aiCard">
+  <b>Voice Notes AI Settings</b> <small id="aiStatus"></small>
+  <p class="intro" style="margin-top:4px">API keys are stored only in this device&rsquo;s NVS flash and are never returned to the browser. Claude&rsquo;s Messages API does not accept raw audio, so Claude mode transcribes first using your saved OpenAI or Gemini key, then summarizes with Claude.</p>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <label for="aiProv"><b>Provider:</b></label>
+    <select id="aiProv">
+      <option value="openai">OpenAI (STT + Summary)</option>
+      <option value="gemini">Gemini (Single Audio Call)</option>
+      <option value="claude">Claude (Summary + OpenAI/Gemini STT)</option>
+    </select>
+  </div>
+  <div class="ai-grid">
+    <span>OpenAI Key <span id="aiOkOpenai" class="badge-no">missing</span></span>
+    <input type="password" id="aiKeyOpenai" placeholder="sk-… (leave blank to keep)" autocomplete="off">
+    <button onclick="clearAiKey('openai')">Clear</button>
+    <span>Gemini Key <span id="aiOkGemini" class="badge-no">missing</span></span>
+    <input type="password" id="aiKeyGemini" placeholder="AIza… (leave blank to keep)" autocomplete="off">
+    <button onclick="clearAiKey('gemini')">Clear</button>
+    <span>Claude Key <span id="aiOkClaude" class="badge-no">missing</span></span>
+    <input type="password" id="aiKeyClaude" placeholder="sk-ant-… (leave blank to keep)" autocomplete="off">
+    <button onclick="clearAiKey('claude')">Clear</button>
+  </div>
+  <div class="ai-models">
+    <label>OpenAI STT Model <input type="text" id="aiModOpenaiStt" placeholder="gpt-transcribe"></label>
+    <label>OpenAI Summary Model <input type="text" id="aiModOpenai" placeholder="gpt-4o-mini"></label>
+    <label>Gemini Model <input type="text" id="aiModGemini" placeholder="gemini-2.5-flash"></label>
+    <label>Claude Model <input type="text" id="aiModClaude" placeholder="claude-sonnet-4-5"></label>
+  </div>
+  <button id="aiSave" onclick="saveAi()">Save AI Settings</button>
 </div>
 <div class="card" id="list">…</div>
 </main>
@@ -210,7 +257,43 @@ async function saveTodos(){renderTodos();const body=todos.map(e=>(e.d?'[x] ':'[ 
 function addTodo(){const v=$('todoInput').value.replace(/[\r\n]+/g,' ').trim();if(!v)return;todos.unshift({t:v,d:false});$('todoInput').value='';saveTodos()}
 function cleanTodos(){todos=todos.filter(e=>!e.d);saveTodos()}
 $('todoInput').addEventListener('keydown',e=>{if(e.key==='Enter')addTodo()});
-go('/');loadTodos();
+function setKeyBadge(id,ok){const el=$(id);el.textContent=ok?'saved':'missing';el.className=ok?'badge-ok':'badge-no'}
+async function loadAi(){
+  try{
+    const r=await fetch('/files/api/ai');
+    if(!r.ok)return;
+    const j=await r.json();
+    $('aiProv').value=j.provider||'openai';
+    setKeyBadge('aiOkOpenai',!!j.openai_key);
+    setKeyBadge('aiOkGemini',!!j.gemini_key);
+    setKeyBadge('aiOkClaude',!!j.claude_key);
+    $('aiModOpenaiStt').value=j.openai_stt_model||'gpt-transcribe';
+    $('aiModOpenai').value=j.openai_model||'gpt-4o-mini';
+    $('aiModGemini').value=j.gemini_model||'gemini-2.5-flash';
+    $('aiModClaude').value=j.claude_model||'claude-sonnet-4-5';
+  }catch(e){}
+}
+async function saveAi(extra){
+  const body=Object.assign({
+    provider:$('aiProv').value,
+    openai_key:$('aiKeyOpenai').value.trim(),
+    gemini_key:$('aiKeyGemini').value.trim(),
+    claude_key:$('aiKeyClaude').value.trim(),
+    openai_stt_model:$('aiModOpenaiStt').value.trim(),
+    openai_model:$('aiModOpenai').value.trim(),
+    gemini_model:$('aiModGemini').value.trim(),
+    claude_model:$('aiModClaude').value.trim()
+  },extra||{});
+  const r=await fetch('/files/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let j;try{j=await r.json()}catch(e){j={ok:false,msg:'HTTP '+r.status}}
+  $('aiStatus').textContent=j.ok?'Saved':'Error: '+j.msg;
+  if(j.ok){$('aiKeyOpenai').value='';$('aiKeyGemini').value='';$('aiKeyClaude').value='';loadAi()}
+}
+async function clearAiKey(which){
+  if(!confirm('Remove saved '+which+' API key from this device?'))return;
+  const x={};x['clear_'+which]=true;await saveAi(x);
+}
+go('/');loadTodos();loadAi();
 </script></body></html>)HTML";
 
 class FileHandler : public AsyncWebHandler {
@@ -238,11 +321,120 @@ class FileHandler : public AsyncWebHandler {
       this->upload_.append((const char *) data, len);
   }
 
+  struct WifiPsBoost {
+    bool restore{false};
+    WifiPsBoost() {
+#ifdef USE_WIFI
+      if (wifi_power_save()) {
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        this->restore = true;
+      }
+#endif
+    }
+    ~WifiPsBoost() {
+#ifdef USE_WIFI
+      if (this->restore && wifi_power_save())
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+#endif
+    }
+  };
+
+  void handleAi_(AsyncWebServerRequest *request) {
+    InkApp *app = inkapp_current();
+    if (app == nullptr) {
+      this->reply_(request, 503, false, "runtime not ready");
+      return;
+    }
+    if (request->method() == HTTP_POST) {
+      if (this->upload_.empty() || this->upload_.size() > 4096) {
+        this->upload_.clear();
+        this->reply_(request, 400, false, "invalid JSON payload");
+        return;
+      }
+      JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(this->upload_.data()), this->upload_.size());
+      this->upload_.clear();
+      JsonObject o = doc.as<JsonObject>();
+      if (o.isNull()) {
+        this->reply_(request, 400, false, "could not parse JSON");
+        return;
+      }
+      auto clean_str = [](const std::string &s, size_t max_len) {
+        std::string r;
+        r.reserve(std::min(s.size(), max_len));
+        for (char c : s) {
+          if ((unsigned char) c >= 0x20 && c != 0x7f && r.size() < max_len)
+            r += c;
+        }
+        while (!r.empty() && r.back() == ' ') r.pop_back();
+        size_t i = 0;
+        while (i < r.size() && r[i] == ' ') i++;
+        return i ? r.substr(i) : r;
+      };
+      if (o["provider"].is<const char *>()) {
+        std::string p = clean_str(o["provider"].as<std::string>(), 16);
+        if (p == "openai" || p == "gemini" || p == "claude")
+          app->pref_set("ai_provider", p);
+      }
+      if (o["clear_openai"].as<bool>()) app->pref_set("ai_openai_key", "");
+      else if (o["openai_key"].is<const char *>()) {
+        std::string k = clean_str(o["openai_key"].as<std::string>(), 256);
+        if (!k.empty()) app->pref_set("ai_openai_key", k);
+      }
+      if (o["clear_gemini"].as<bool>()) app->pref_set("ai_gemini_key", "");
+      else if (o["gemini_key"].is<const char *>()) {
+        std::string k = clean_str(o["gemini_key"].as<std::string>(), 256);
+        if (!k.empty()) app->pref_set("ai_gemini_key", k);
+      }
+      if (o["clear_claude"].as<bool>()) app->pref_set("ai_claude_key", "");
+      else if (o["claude_key"].is<const char *>()) {
+        std::string k = clean_str(o["claude_key"].as<std::string>(), 256);
+        if (!k.empty()) app->pref_set("ai_claude_key", k);
+      }
+      const char *model_keys[] = {"openai_stt_model", "openai_model", "gemini_model", "claude_model"};
+      const char *pref_keys[] = {"ai_openai_stt_model", "ai_openai_model", "ai_gemini_model", "ai_claude_model"};
+      for (int i = 0; i < 4; i++) {
+        if (o[model_keys[i]].is<const char *>()) {
+          std::string m = clean_str(o[model_keys[i]].as<std::string>(), 80);
+          app->pref_set(pref_keys[i], m);
+        }
+      }
+      this->reply_(request, 200, true, "AI settings saved");
+      return;
+    }
+    std::string prov = app->pref_get("ai_provider");
+    if (prov != "openai" && prov != "gemini" && prov != "claude") prov = "openai";
+    std::string m_ostt = app->pref_get("ai_openai_stt_model");
+    if (m_ostt.empty()) m_ostt = "gpt-transcribe";
+    std::string m_o = app->pref_get("ai_openai_model");
+    if (m_o.empty()) m_o = "gpt-4o-mini";
+    std::string m_g = app->pref_get("ai_gemini_model");
+    if (m_g.empty()) m_g = "gemini-2.5-flash";
+    std::string m_c = app->pref_get("ai_claude_model");
+    if (m_c.empty()) m_c = "claude-sonnet-4-5";
+    JsonDocument out;
+    out["ok"] = true;
+    out["provider"] = prov;
+    out["openai_key"] = !app->pref_get("ai_openai_key").empty();
+    out["gemini_key"] = !app->pref_get("ai_gemini_key").empty();
+    out["claude_key"] = !app->pref_get("ai_claude_key").empty();
+    out["openai_stt_model"] = m_ostt;
+    out["openai_model"] = m_o;
+    out["gemini_model"] = m_g;
+    out["claude_model"] = m_c;
+    std::string body;
+    serializeJson(out, body);
+    request->send(200, "application/json", body.c_str());
+  }
+
   void handleRequest(AsyncWebServerRequest *request) override {
     char buf[AsyncWebServerRequest::URL_BUF_SIZE];
     std::string u = request->url_to(buf).str();
     if (u == "/files" || u == "/files/") {
       request->send(200, "text/html; charset=utf-8", PAGE);
+      return;
+    }
+    if (u == "/files/api/ai") {
+      this->handleAi_(request);
       return;
     }
     std::string path = request->arg("path");
@@ -253,6 +445,7 @@ class FileHandler : public AsyncWebHandler {
     while (path.size() > 1 && path.back() == '/')
       path.pop_back();
     if (u == "/files/api/download" || u == "/files/api/view") {
+      WifiPsBoost ps_guard;
       this->download_(request, path, u == "/files/api/view");
       return;
     }
@@ -278,6 +471,7 @@ class FileHandler : public AsyncWebHandler {
                    "too large - max " + std::to_string(this->limit_ / (1024 * 1024)) + " MB currently fits");
       return;
     }
+    WifiPsBoost ps_guard;
     static SdJob job;
     if (!job.done && job.kind != 0) {
       this->reply_(request, 503, false, "the Sticky is still busy with the previous job");

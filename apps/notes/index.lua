@@ -16,6 +16,11 @@ local edit_text = ""
 local edit_idx = nil         -- nil = new entry, number = existing entry
 local edit_kind = "note"     -- note | todo
 local pin = ""               -- "" | "todo" | note id: pinned to the clock page
+local voice_poll = nil
+local voice_msg = ""
+local voice_save_wav = false
+local voice_provider = "openai"
+local voice_last_sec = -1
 
 local function zone(x, y, w, h, fn) zones[#zones + 1] = { x = x, y = y, w = w, h = h, fn = fn } end
 
@@ -257,11 +262,20 @@ local function first_line(t)
 end
 
 local function draw_top_tabs(g, W, m)
-  local bw_add = W > 500 and 164 or 136
-  local tab_area = W - 2 * m - bw_add - 10
+  local bw_add = W > 500 and 128 or 96
+  local bw_voice = W > 500 and 112 or 82
+  local tab_area = W - 2 * m - bw_add - bw_voice - 16
   local tw = (tab_area - 8) // 2
   button(g, m, m, tw, 48, "Notes", function() tab = "notes"; view = "list" end, tab == "notes")
   button(g, m + tw + 8, m, tw, 48, string.format("To-Do (%d)", #todos), function() tab = "todo"; view = "list" end, tab == "todo")
+  local vx = m + 2 * tw + 16
+  button(g, vx, m, bw_voice, 48, "Voice", function()
+    voice_provider = (C.prefs and C.prefs:get("ai_provider")) or "openai"
+    if voice_provider ~= "openai" and voice_provider ~= "gemini" and voice_provider ~= "claude" then voice_provider = "openai" end
+    voice_save_wav = (C.storage:read("voice_save_wav") == "1")
+    voice_msg = ""
+    view = "voice"
+  end, false)
   if tab == "todo" then
     button(g, W - m - bw_add, m, bw_add, 48, "+ Item", function() new_todo("") end, true)
   else
@@ -424,11 +438,289 @@ local function draw_hid_edit(g, W, H)
   end, false)
 end
 
+-- ---------- Voice Notes & AI Transcription/Summary
+local function prov_label(p)
+  if p == "gemini" then return "Gemini"
+  elseif p == "claude" then return "Claude"
+  else return "OpenAI" end
+end
+
+local function has_key(which)
+  if not C or not C.prefs then return false end
+  local v = C.prefs:get("ai_" .. which .. "_key") or ""
+  return v ~= ""
+end
+
+local function stop_voice_poll()
+  if voice_poll and C then
+    C:cancel(voice_poll)
+    voice_poll = nil
+  end
+end
+
+local function save_voice_result(st)
+  local title = (st.title and st.title ~= "") and st.title or "Voice Note"
+  local parts = { title }
+  if st.summary and st.summary ~= "" then
+    parts[#parts + 1] = "\nSummary:\n" .. st.summary
+  end
+  if st.actions and st.actions ~= "" and st.actions:lower() ~= "- none" and st.actions:lower() ~= "none" then
+    parts[#parts + 1] = "\nAction Items:\n" .. st.actions
+  end
+  if st.transcript and st.transcript ~= "" then
+    parts[#parts + 1] = "\nTranscript:\n" .. st.transcript
+  end
+  local used = st.provider and st.provider ~= "" and st.provider or voice_provider
+  parts[#parts + 1] = "\n[Voice AI: " .. used .. "]"
+  local n = { id = string.format("%08x", math.random(0, 0x7fffffff)), text = table.concat(parts, "\n") }
+  stamp_note(n)
+  table.insert(notes, 1, n)
+  save_notes()
+  save_note_to_sd(n)
+  if voice_save_wav and C.sd and C.sd:available() and C.audio then
+    C.sd:mkdir("/notes")
+    local wp = string.format("/notes/voice_%s.wav", n.f or n.id)
+    C.audio:save(wp)
+  end
+  if C.audio then C.audio:clear() end
+  cur = 1
+  tab = "notes"
+  view = "note"
+  voice_msg = ""
+  if C.dialog and C.dialog.toast then C.dialog:toast("Voice note saved") end
+end
+
+local function schedule_voice_poll()
+  stop_voice_poll()
+  if not C or not C.audio then return end
+  voice_poll = C:after(700, function(ctx)
+    voice_poll = nil
+    local st = C.audio:status() or {}
+    if st.state == "done" then
+      save_voice_result(st)
+      ctx:invalidate()
+      return
+    elseif st.state == "error" then
+      voice_msg = tostring(st.error or "Transcription failed")
+      ctx:invalidate()
+      return
+    elseif st.state == "recording" then
+      local sec = (st.ms or 0) // 1000
+      if sec ~= voice_last_sec then
+        voice_last_sec = sec
+        ctx:invalidate()
+      end
+      schedule_voice_poll()
+      return
+    elseif st.state == "uploading" or st.state == "summarizing" then
+      voice_msg = (st.state == "uploading") and ("Uploading audio to " .. prov_label(voice_provider) .. "…")
+                                             or ("Summarizing with " .. prov_label(voice_provider) .. "…")
+      ctx:invalidate()
+      schedule_voice_poll()
+      return
+    end
+    ctx:invalidate()
+  end)
+end
+
+local function start_voice_rec()
+  if not C.audio then voice_msg = "Audio not available on this build."; return end
+  voice_msg = ""
+  voice_last_sec = -1
+  local ok, err = C.audio:start(30)
+  if not ok then
+    voice_msg = "Mic error: " .. tostring(err)
+    return
+  end
+  schedule_voice_poll()
+end
+
+local function stop_and_transcribe()
+  if not C.audio then return end
+  stop_voice_poll()
+  local bytes = C.audio:stop() or 0
+  if bytes <= 44 then
+    voice_msg = "Recording too short. Try speaking closer to the mic."
+    return
+  end
+  local ok, err = C.audio:transcribe(voice_provider)
+  if not ok then
+    voice_msg = "Error: " .. tostring(err)
+    return
+  end
+  voice_msg = "Uploading audio to " .. prov_label(voice_provider) .. "…"
+  schedule_voice_poll()
+end
+
+local function edit_api_key(which, label, hint)
+  C.input:text({ title = label .. " API Key", secret = true, max_bytes = 256, no_caps = true, hint = hint, ok_label = "Save" },
+    function(ctx, val)
+      if val and val:match("%S") then
+        C.prefs:set("ai_" .. which .. "_key", val:gsub("^%s+", ""):gsub("%s+$", ""))
+        voice_msg = label .. " key saved."
+      end
+      ctx:invalidate()
+    end)
+end
+
+local function draw_voice(g, W, H)
+  local m = 12
+  local st = (C.audio and C.audio:status()) or { state = "idle", ms = 0, max_ms = 30000, level = 0, bytes = 0 }
+  local busy = (st.state == "uploading" or st.state == "summarizing")
+  local rec = (st.state == "recording")
+  button(g, m, m, 110, 48, "‹ List", function()
+    if C.audio and (rec or not busy) then C.audio:clear() end
+    stop_voice_poll()
+    view = "list"
+  end)
+  g:text(m + 122, m, W - 2 * m - 244, 48, "Voice Note", { font = C.fonts:size(24, { bold = true }), valign = "middle", align = "center" })
+  button(g, W - m - 118, m, 118, 48, "AI Setup", function()
+    if not rec and not busy then view = "ai_cfg" end
+  end)
+
+  local y = m + 64
+  -- Provider selector row
+  local p3 = (W - 2 * m - 16) // 3
+  local provs = { { "openai", "OpenAI" }, { "gemini", "Gemini" }, { "claude", "Claude" } }
+  for i, p in ipairs(provs) do
+    local px = m + (i - 1) * (p3 + 8)
+    button(g, px, y, p3, 44, p[2], function()
+      if rec or busy then return end
+      voice_provider = p[1]
+      if C.prefs then C.prefs:set("ai_provider", p[1]) end
+    end, voice_provider == p[1])
+  end
+  y = y + 58
+
+  -- Status / Timer card
+  local card_h = math.max(150, H - y - 142)
+  g:rect(m, y, W - 2 * m, card_h, { radius = 14, line_width = 2 })
+  local sec = (st.ms or 0) // 1000
+  local max_sec = (st.max_ms or 30000) // 1000
+  local ttxt = string.format("%02d:%02d / %02d:%02d", sec // 60, sec % 60, max_sec // 60, max_sec % 60)
+  g:text(m, y + 18, W - 2 * m, 52, ttxt, { font = C.fonts:size(40, { bold = true }), align = "center", valign = "middle" })
+
+  -- Level meter bar
+  local bar_x, bar_y, bar_w, bar_h = m + 24, y + 82, W - 2 * m - 48, 20
+  g:rect(bar_x, bar_y, bar_w, bar_h, { radius = 8, line_width = 2 })
+  local lv = math.max(0, math.min(100, st.level or 0))
+  if lv > 0 then
+    local fw = math.max(8, ((bar_w - 4) * lv) // 100)
+    g:rect(bar_x + 2, bar_y + 2, fw, bar_h - 4, { radius = 6, fill = true })
+  end
+
+  local status_line
+  if rec then status_line = "Recording… speak clearly toward the top mic."
+  elseif busy then status_line = voice_msg ~= "" and voice_msg or "Processing…"
+  elseif voice_msg ~= "" then status_line = voice_msg
+  elseif voice_provider == "claude" and not (has_key("openai") or has_key("gemini")) then
+    status_line = "Claude needs an OpenAI or Gemini key for audio transcription (tap AI Setup)."
+  elseif not has_key(voice_provider) then
+    status_line = prov_label(voice_provider) .. " key missing. Tap AI Setup or open http://inkotope.local/files."
+  elseif (st.bytes or 0) > 44 then
+    status_line = string.format("Recorded %.1f KB. Tap Transcribe or Record again.", (st.bytes or 0) / 1024)
+  else
+    status_line = "Ready. Saves Title, Summary, Action Items & Transcript to Notes."
+  end
+  g:text(m + 20, bar_y + 34, W - 2 * m - 40, card_h - 126, status_line,
+    { font = C.fonts:size(19), align = "center", wrap = true })
+  y = y + card_h + 12
+
+  -- Save WAV toggle row
+  button(g, m, y, W - 2 * m, 44,
+    voice_save_wav and "Backup .wav to SD card: ON" or "Backup .wav to SD card: OFF",
+    function()
+      voice_save_wav = not voice_save_wav
+      C.storage:write("voice_save_wav", voice_save_wav and "1" or "0")
+    end, voice_save_wav)
+
+  -- Bottom action buttons
+  local by = H - 68
+  local bw = (W - 2 * m - 10) // 2
+  if rec then
+    button(g, m, by, bw, 56, "Stop & Transcribe", stop_and_transcribe, true)
+    button(g, m + bw + 10, by, bw, 56, "Cancel", function()
+      stop_voice_poll()
+      if C.audio then C.audio:clear() end
+      voice_msg = "Canceled."
+    end)
+  elseif busy then
+    g:rect(m, by, W - 2 * m, 56, { radius = 12, line_width = 2 })
+    g:text(m, by, W - 2 * m, 56, "Working… please wait",
+      { font = C.fonts:size(20, { bold = true }), align = "center", valign = "middle" })
+  elseif (st.bytes or 0) > 44 then
+    local b3 = (W - 2 * m - 16) // 3
+    button(g, m, by, b3, 56, "Transcribe", function()
+      local ok, err = C.audio:transcribe(voice_provider)
+      if not ok then voice_msg = "Error: " .. tostring(err); return end
+      voice_msg = "Uploading audio to " .. prov_label(voice_provider) .. "…"
+      schedule_voice_poll()
+    end, true)
+    button(g, m + b3 + 8, by, b3, 56, "Re-record", start_voice_rec)
+    button(g, m + 2 * (b3 + 8), by, b3, 56, "Discard", function()
+      if C.audio then C.audio:clear() end
+      voice_msg = ""
+    end)
+  else
+    button(g, m, by, bw, 56, "Record (30s)", start_voice_rec, true)
+    button(g, m + bw + 10, by, bw, 56, "AI Setup", function() view = "ai_cfg" end)
+  end
+end
+
+local function draw_ai_cfg(g, W, H)
+  local m = 12
+  button(g, m, m, 118, 48, "‹ Voice", function() view = "voice"; voice_msg = "" end)
+  g:text(m + 130, m, W - 2 * m - 130, 48, "Voice AI Settings",
+    { font = C.fonts:size(24, { bold = true }), valign = "middle" })
+  local y = m + 62
+  local p3 = (W - 2 * m - 16) // 3
+  local provs = {
+    { "openai", "OpenAI", "sk-..." },
+    { "gemini", "Gemini", "AIza..." },
+    { "claude", "Claude", "sk-ant-..." },
+  }
+  for i, p in ipairs(provs) do
+    local px = m + (i - 1) * (p3 + 8)
+    button(g, px, y, p3, 44, p[2], function()
+      voice_provider = p[1]
+      if C.prefs then C.prefs:set("ai_provider", p[1]) end
+    end, voice_provider == p[1])
+  end
+  y = y + 58
+
+  local rh = 56
+  for _, p in ipairs(provs) do
+    local saved = has_key(p[1])
+    local kw = W - 2 * m - 98
+    g:rect(m, y, kw, rh, { radius = 12, line_width = 2 })
+    g:text(m + 14, y + 7, kw - 28, 22, p[2] .. " API Key", { font = C.fonts:size(19, { bold = true }) })
+    g:text(m + 14, y + 30, kw - 28, 20, saved and "Saved on device (tap to replace)" or "Missing (tap to enter)",
+      { font = C.fonts:size(15) })
+    zone(m, y, kw, rh, function() edit_api_key(p[1], p[2], p[3]) end)
+    button(g, m + kw + 8, y, 90, rh, "Clear", function()
+      if C.prefs then C.prefs:set("ai_" .. p[1] .. "_key", "") end
+      voice_msg = p[2] .. " key cleared."
+    end)
+    y = y + rh + 10
+  end
+
+  local note = "Keys stay strictly in device flash (NVS). Easier paste: http://inkotope.local/files\n" ..
+               "Note: Claude does not accept raw audio; Claude mode transcribes first using your OpenAI or Gemini key, then summarizes with Claude."
+  g:text(m + 4, y + 4, W - 2 * m - 8, H - y - 16, note, { font = C.fonts:size(17), wrap = true })
+  if voice_msg ~= "" then
+    g:text(m, H - 40, W - 2 * m, 30, voice_msg, { font = C.fonts:size(17, { bold = true }), align = "center" })
+  end
+end
+
 function on_draw(ctx, g)
   zones = {}
   local W, H = ctx.screen.width, ctx.screen.height
   if view == "edit" then
     draw_hid_edit(g, W, H)
+  elseif view == "voice" then
+    draw_voice(g, W, H)
+  elseif view == "ai_cfg" then
+    draw_ai_cfg(g, W, H)
   elseif tab == "todo" then
     draw_todos(g, W, H)
   elseif view == "note" then
@@ -476,7 +768,15 @@ function on_input(ctx, ev)
       return false
     end
 
-    if ev.phase == "up" and ev.key == "back" and view == "note" then view = "list"; ctx:invalidate(); return true end
+    if ev.phase == "up" and ev.key == "back" then
+      if view == "ai_cfg" then view = "voice"; ctx:invalidate(); return true end
+      if view == "voice" then
+        stop_voice_poll()
+        if C.audio then C.audio:clear() end
+        view = "list"; ctx:invalidate(); return true
+      end
+      if view == "note" then view = "list"; ctx:invalidate(); return true end
+    end
     if ev.phase == "up" and (ev.key == "down" or ev.key == "up") and view == "list" then
       if tab == "todo" then
         todo_page = math.max(1, todo_page + (ev.key == "down" and 1 or -1))
@@ -518,6 +818,9 @@ end
 function on_load(ctx)
   C = ctx
   load_data()
+  voice_provider = (C.prefs and C.prefs:get("ai_provider")) or "openai"
+  if voice_provider ~= "openai" and voice_provider ~= "gemini" and voice_provider ~= "claude" then voice_provider = "openai" end
+  voice_save_wav = (C.storage:read("voice_save_wav") == "1")
   -- Tapping the card on the clock page opens the pinned item
   if ctx.launch_arg == "pin" then
     if pin == "todo" then tab = "todo"; view = "list"
@@ -531,4 +834,9 @@ function on_resume(ctx)
   load_todos_from_sd()
   update_pin()
   ctx:invalidate()
+end
+
+function on_leave()
+  stop_voice_poll()
+  if C and C.audio then C.audio:stop() end
 end

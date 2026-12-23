@@ -224,6 +224,7 @@ esp32:
     type: arduino
     sdkconfig_options:
       CONFIG_BT_GATTC_ENABLE: "y"
+      CONFIG_BT_GATTS_ENABLE: "y"
       CONFIG_SPIRAM_USE_MALLOC: "y"
       CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "4096"
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
@@ -253,7 +254,9 @@ web_server:
   version: 3
 
 wifi:
-  power_save_mode: light
+  power_save_mode: none
+  output_power: 20dB
+  fast_connect: false
   ap:
     ssid: "Inkotope-Setup"
 
@@ -568,6 +571,41 @@ switch:
           id(ble_hid_ctrl).execute(false);
       - script.execute: beep
       - script.execute: draw_screen
+  - platform: template
+    id: wifi_power_save_switch
+    name: "Wi-Fi Power Save"
+    icon: mdi:wifi-cog
+    entity_category: config
+    lambda: 'return id(apps).wifi_power_save();'
+    turn_on_action:
+      - lambda: 'id(apps).wifi_set_power_save(true);'
+      - script.execute: draw_screen
+    turn_off_action:
+      - lambda: 'id(apps).wifi_set_power_save(false);'
+      - script.execute: draw_screen
+  - platform: template
+    id: ble_ota_switch
+    name: "Bluetooth OTA"
+    icon: mdi:bluetooth-transfer
+    entity_category: config
+    lambda: 'return id(apps).ble_ota_active();'
+    turn_on_action:
+      - lambda: |-
+          #ifdef CONFIG_BT_BLE_ENABLED
+          if (!id(ble_inited)) {
+            id(ble_hid_ctrl).execute(true);
+            esp_ble_gap_stop_scanning();
+            id(ble_scanning) = false;
+          } else if (id(ble_scanning)) {
+            esp_ble_gap_stop_scanning();
+            id(ble_scanning) = false;
+          }
+          id(apps).ble_ota_start();
+          #endif
+      - script.execute: draw_screen
+    turn_off_action:
+      - lambda: 'id(apps).ble_ota_stop();'
+      - script.execute: draw_screen
 
 light:
   - platform: monochromatic
@@ -577,6 +615,11 @@ light:
     default_transition_length: 0s
 
 sensor:
+  - platform: wifi_signal
+    id: wifi_signal_dbm
+    name: "Wi-Fi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
   - platform: template
     id: battery_level
     name: "Battery"
@@ -835,6 +878,7 @@ script:
 
                 esp_ble_gap_register_callback([](esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
                   if (!param) return;
+                  id(apps).ble_ota_gap_event((int) event, param);
                   if (event == ESP_GAP_BLE_SEC_REQ_EVT) {
                     esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
                   } else if (event == ESP_GAP_BLE_PASSKEY_NOTIF_EVT) {
@@ -1411,8 +1455,25 @@ script:
           } else if (kind == "btconn") {
             id(ble_connect_idx).execute(atoi(t[1].c_str()));
             redraw = true;
+          } else if (kind == "wifips") {
+            bool on = (t[1] == "save" || t[1] == "1");
+            id(apps).wifi_set_power_save(on);
+            id(wifi_power_save_switch).publish_state(on);
+            redraw = true;
+          } else if (kind == "bleota") {
+            if (t[1] == "start" || t[1] == "1") {
+              id(ble_ota_switch).turn_on();
+            } else if (t[1] == "stop" || t[1] == "0") {
+              id(ble_ota_switch).turn_off();
+            } else {
+              if (id(apps).ble_ota_active()) id(ble_ota_switch).turn_off();
+              else id(ble_ota_switch).turn_on();
+            }
+            return;
           } else if (kind == "stab") {
-            id(settings_tab) = atoi(t[1].c_str());
+            int st = atoi(t[1].c_str());
+            if (st < 0 || st > 2) st = 0;
+            id(settings_tab) = st;
             redraw = true;
           } else if (kind == "guidepage") {
             id(guide_page) = (id(guide_page) + atoi(t[1].c_str())) % 5;
@@ -1705,9 +1766,21 @@ interval:
               id(apps).pref_set("ble_hid", cur_hid ? "1" : "0");
             }
           }
-          if (!id(boot_splash) && id(bt_on) && !id(ble_hid_connected) && !id(ble_scanning) && !id(ble_saved_bda).empty()) {
+          {
+            static int last_ota_state = -1;
+            static int last_ota_bucket = -1;
+            int ota_st = id(apps).ble_ota_state();
+            int ota_bucket = id(apps).ble_ota_pct() / 10;
+            if (ota_st != last_ota_state || (ota_st == 3 && ota_bucket != last_ota_bucket)) {
+              last_ota_state = ota_st;
+              last_ota_bucket = ota_bucket;
+              id(ble_ota_switch).publish_state(id(apps).ble_ota_active());
+              if (!id(boot_splash) && id(page) == 16 && id(settings_tab) == 2) id(draw_screen).execute();
+            }
+          }
+          if (!id(boot_splash) && id(bt_on) && !id(ble_hid_connected) && !id(ble_scanning) && !id(apps).ble_ota_active() && !id(ble_saved_bda).empty()) {
             static uint32_t last_reconn = 0;
-            if (millis() - last_reconn >= 8000UL) {
+            if (millis() - last_reconn >= 20000UL) {
               last_reconn = millis();
               unsigned int b[6] = {0};
               if (id(ble_gattc_if) != ESP_GATT_IF_NONE &&
@@ -2779,99 +2852,184 @@ display:
           it.print(tx, ty + 116, id(f_small), S, ("Web UI: http://" + ip + "/").c_str());
           break;
         }
-        // ======================= Page 16: Settings (Tab 0: General | Tab 1: Clock & Night) =======================
+        // ======================= Page 16: Settings (3 uniform tabs x 5 uniform rows) =======================
         case 16: {
-          const int bw = (BW - 2 * m - gap) / 2;
-          const int bw3 = (BW - 2 * m - 2 * gap) / 3;
-          const int bw4 = (BW - 2 * m - 3 * gap) / 4;
-          const int th = portrait ? 44 : 36;
-          button_text(m, top, bw, th, "General", id(settings_tab) == 0);
-          zone(m, top, bw, th, "stab:0");
-          button_text(m + bw + gap, top, bw, th, "Clock & Night", id(settings_tab) == 1);
-          zone(m + bw + gap, top, bw, th, "stab:1");
+          const int s_gap = 10;
+          const int s_w = BW - 2 * m;
+          const int th = 42;
+          const int st = (id(settings_tab) >= 0 && id(settings_tab) <= 2) ? id(settings_tab) : 0;
 
-          int y = top + th + (portrait ? 12 : 8);
-          const int avail_s = y_end - y;
+          // Shared row-uniform font picker: every button in a row uses the same font size
+          auto row_font = [&](const std::vector<std::string> &labels, int cell_w) -> esphome::font::Font * {
+            const int max_w = cell_w - 12;
+            std::vector<esphome::font::Font *> cands = {id(f_medium), id(f_text_b), id(f_label)};
+            for (auto *f : cands) {
+              bool ok = true;
+              for (const auto &lbl : labels) {
+                if (text_w(lbl, f) > max_w) { ok = false; break; }
+              }
+              if (ok) return f;
+            }
+            return id(f_label);
+          };
+          auto draw_row_btns = [&](int ry, int rh, const std::vector<std::string> &labels,
+                                   const std::vector<bool> &actives, const std::vector<std::string> &cmds) {
+            const int n = (int) labels.size();
+            if (n <= 0) return;
+            const int cw = (s_w - (n - 1) * s_gap) / n;
+            auto *f = row_font(labels, cw);
+            for (int i = 0; i < n; i++) {
+              const int cx = m + i * (cw + s_gap);
+              const int w_use = (i == n - 1) ? (m + s_w - cx) : cw;
+              card(cx, ry, w_use, rh, actives[i]);
+              it.print(cx + w_use / 2, ry + rh / 2, f, actives[i] ? W : S, TextAlign::CENTER,
+                       fit_text(labels[i], f, w_use - 10).c_str());
+              if (!cmds[i].empty()) zone(cx, ry, w_use, rh, cmds[i]);
+            }
+          };
+
+          // Tab bar (3 uniform tabs, identical height & font in portrait and landscape)
+          draw_row_btns(top, th, {"General", "Clock", "Wireless"},
+                        {st == 0, st == 1, st == 2}, {"stab:0", "stab:1", "stab:2"});
+
+          // Hairline divider under tab bar
+          const int div_y = top + th + 8;
+          it.line(m, div_y, m + s_w, div_y, S);
+
+          const int content_y = div_y + 8;
+          const int avail_s = y_end - content_y;
           const int lbl_h = 18;
-          const int step5 = avail_s / 5;
-          const int bh5 = std::max(30, step5 - lbl_h - 6);
+          const int rows = 5;
+          const int step = avail_s / rows;
+          const int bh = std::min(portrait ? 54 : 39, std::max(30, step - lbl_h - 8));
 
-          if (id(settings_tab) == 0) {
-            // 5 clean rows -> guaranteed to fit in both portrait (800px) and landscape (480px)
-            it.print(m, y, id(f_label), S, "MODE (ON-THE-FLY)");
-            button_text(m, y + lbl_h, bw, bh5, "Standalone", !id(ha_mode)); zone(m, y + lbl_h, bw, bh5, "mode:solo");
-            button_text(m + bw + gap, y + lbl_h, bw, bh5, "Home Assistant", id(ha_mode)); zone(m + bw + gap, y + lbl_h, bw, bh5, "mode:ha");
-            y += step5;
+          auto row_y = [&](int idx) -> int { return content_y + idx * step; };
+          auto row_hdr = [&](int idx, const char *label) {
+            int ry = row_y(idx);
+            if (idx > 0) it.line(m, ry - 4, m + s_w, ry - 4, S);
+            it.print(m, ry, id(f_label), S, label);
+          };
 
-            it.print(m, y, id(f_label), S, "AUTO ROTATE");
-            button_text(m, y + lbl_h, bw4, bh5, "On", id(auto_rotate).state); zone(m, y + lbl_h, bw4, bh5, "autorot:1");
-            button_text(m + bw4 + gap, y + lbl_h, bw4, bh5, "Off", !id(auto_rotate).state); zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "autorot:0");
-            button_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "Flip", false); zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "fliprot");
-            button_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "Calibrate", false); zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "calrot");
-            y += step5;
+          if (st == 0) {
+            row_hdr(0, "MODE");
+            draw_row_btns(row_y(0) + lbl_h, bh,
+                          {"Standalone", "Home Assistant"},
+                          {!id(ha_mode), id(ha_mode)},
+                          {"mode:solo", "mode:ha"});
 
-            it.print(m, y, id(f_label), S, "HOME SCREEN LOGO");
-            button_text(m, y + lbl_h, bw, bh5, "Show Logo", id(show_logo)); zone(m, y + lbl_h, bw, bh5, "logo:1");
-            button_text(m + bw + gap, y + lbl_h, bw, bh5, "Hide Logo", !id(show_logo)); zone(m + bw + gap, y + lbl_h, bw, bh5, "logo:0");
-            y += step5;
+            row_hdr(1, "ORIENTATION");
+            draw_row_btns(row_y(1) + lbl_h, bh,
+                          {"Auto On", "Auto Off", "Flip", "Calibrate"},
+                          {id(auto_rotate).state, !id(auto_rotate).state, false, false},
+                          {"autorot:1", "autorot:0", "fliprot", "calrot"});
 
-            it.print(m, y, id(f_label), S, "BLUETOOTH (KEYBOARD / HID)");
-            button_text(m, y + lbl_h, bw3, bh5, "BT On", id(bt_on)); zone(m, y + lbl_h, bw3, bh5, "bt:1");
-            button_text(m + bw3 + gap, y + lbl_h, bw3, bh5, "BT Off", !id(bt_on)); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "bt:0");
-            button_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "Devices ›", false); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "page:18");
-            y += step5;
+            row_hdr(2, "HOME SCREEN LOGO");
+            draw_row_btns(row_y(2) + lbl_h, bh,
+                          {"Show Logo", "Hide Logo"},
+                          {id(show_logo), !id(show_logo)},
+                          {"logo:1", "logo:0"});
 
-            it.print(m, y, id(f_label), S, "SYSTEM & HELP");
-            button_text(m, y + lbl_h, bw4, bh5, "Wi-Fi", false); zone(m, y + lbl_h, bw4, bh5, "app:wifi");
-            button_text(m + bw4 + gap, y + lbl_h, bw4, bh5, "Files", false); zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "page:15");
-            button_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "Guide", false); zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "page:17");
-            button_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "Setup", false); zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "app:dashboard:setup");
-          } else {
+            row_hdr(3, "GHOSTING GUARD");
+            draw_row_btns(row_y(3) + lbl_h, bh,
+                          {"Auto (12)", "Partial", "Clean Now"},
+                          {id(ghost_guard), !id(ghost_guard), false},
+                          {"ghost:1", "ghost:0", "ghost:now"});
+
+            row_hdr(4, "HELP & SETUP");
+            draw_row_btns(row_y(4) + lbl_h, bh,
+                          {"Files & AI", "Guide", "Setup"},
+                          {false, false, false},
+                          {"page:15", "page:17", "app:dashboard:setup"});
+          } else if (st == 1) {
             static const char *const TZ_NAMES[9] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET"};
             const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 9) ? id(tz_index) : 0;
-            const int lbl6 = 16;
-            const int step6 = avail_s / 6;
-            const int bh6 = std::max(28, step6 - lbl6 - 5);
 
-            it.print(m, y, id(f_label), S, "CLOCK DESIGN");
-            button_text(m, y + lbl6, bw3, bh6, "Classic", id(clock_style) == 0); zone(m, y + lbl6, bw3, bh6, "clockstyle:0");
-            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Minimal", id(clock_style) == 1); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "clockstyle:1");
-            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Analog", id(clock_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "clockstyle:2");
-            y += step6;
+            row_hdr(0, "CLOCK DESIGN");
+            draw_row_btns(row_y(0) + lbl_h, bh,
+                          {"Classic", "Minimal", "Analog"},
+                          {id(clock_style) == 0, id(clock_style) == 1, id(clock_style) == 2},
+                          {"clockstyle:0", "clockstyle:1", "clockstyle:2"});
 
-            it.print(m, y, id(f_label), S, "TIME FORMAT & TIME ZONE");
-            button_text(m, y + lbl6, bw3, bh6, "12-Hour", use_12h); zone(m, y + lbl6, bw3, bh6, "timefmt:12");
-            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "24-Hour", !use_12h); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "timefmt:24");
-            std::string tz_lbl = std::string("TZ: ") + TZ_NAMES[tz_i] + " ›";
-            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, tz_lbl, false); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "tz:1");
-            y += step6;
+            row_hdr(1, "TIME FORMAT");
+            draw_row_btns(row_y(1) + lbl_h, bh,
+                          {"12-Hour", "24-Hour"},
+                          {use_12h, !use_12h},
+                          {"timefmt:12", "timefmt:24"});
 
-            it.print(m, y, id(f_label), S, "SPOTIFY COVER ON CLOCK");
-            button_text(m, y + lbl6, bw, bh6, "Enabled", id(spotify_clock)); zone(m, y + lbl6, bw, bh6, "spotclock:1");
-            button_text(m + bw + gap, y + lbl6, bw, bh6, "Off", !id(spotify_clock)); zone(m + bw + gap, y + lbl6, bw, bh6, "spotclock:0");
-            y += step6;
+            row_hdr(2, "TIME ZONE");
+            draw_row_btns(row_y(2) + lbl_h, bh,
+                          {"‹ Prev", std::string("TZ: ") + TZ_NAMES[tz_i], "Next ›"},
+                          {false, true, false},
+                          {"tz:-1", "", "tz:1"});
 
-            it.print(m, y, id(f_label), S, "NIGHT MODE & SCHEDULE");
-            button_text(m, y + lbl6, bw4, bh6, id(night_enabled) ? "On" : "Off", id(night_enabled));
-            zone(m, y + lbl6, bw4, bh6, id(night_enabled) ? "night:0" : "night:1");
-            button_text(m + bw4 + gap, y + lbl6, bw4, bh6, use_12h ? "10p-6a" : "22-06", id(night_from) == 22 && id(night_to) == 6);
-            zone(m + bw4 + gap, y + lbl6, bw4, bh6, "nighttime:22:6");
-            button_text(m + 2 * (bw4 + gap), y + lbl6, bw4, bh6, use_12h ? "11p-6a" : "23-06", id(night_from) == 23 && id(night_to) == 6);
-            zone(m + 2 * (bw4 + gap), y + lbl6, bw4, bh6, "nighttime:23:6");
-            button_text(m + 3 * (bw4 + gap), y + lbl6, bw4, bh6, use_12h ? "12a-7a" : "00-07", id(night_from) == 0 && id(night_to) == 7);
-            zone(m + 3 * (bw4 + gap), y + lbl6, bw4, bh6, "nighttime:0:7");
-            y += step6;
+            row_hdr(3, "NIGHT MODE & SCHEDULE");
+            draw_row_btns(row_y(3) + lbl_h, bh,
+                          {id(night_enabled) ? "On" : "Off",
+                           use_12h ? "10p-6a" : "22-06",
+                           use_12h ? "11p-6a" : "23-06",
+                           use_12h ? "12a-7a" : "00-07"},
+                          {id(night_enabled),
+                           id(night_from) == 22 && id(night_to) == 6,
+                           id(night_from) == 23 && id(night_to) == 6,
+                           id(night_from) == 0 && id(night_to) == 7},
+                          {id(night_enabled) ? "night:0" : "night:1",
+                           "nighttime:22:6", "nighttime:23:6", "nighttime:0:7"});
 
-            it.print(m, y, id(f_label), S, "NIGHT DISPLAY");
-            button_text(m, y + lbl6, bw3, bh6, "Logo", id(night_style) == 0); zone(m, y + lbl6, bw3, bh6, "nightstyle:0");
-            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Clock", id(night_style) == 1); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "nightstyle:1");
-            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Sleep", id(night_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "nightstyle:2");
-            y += step6;
+            row_hdr(4, "NIGHT DISPLAY & SPOTIFY COVER");
+            draw_row_btns(row_y(4) + lbl_h, bh,
+                          {"Logo", "Clock", "Sleep", id(spotify_clock) ? "Cover On" : "Cover Off"},
+                          {id(night_style) == 0, id(night_style) == 1, id(night_style) == 2, id(spotify_clock)},
+                          {"nightstyle:0", "nightstyle:1", "nightstyle:2", id(spotify_clock) ? "spotclock:0" : "spotclock:1"});
+          } else {
+            // Tab 2: Wireless (Wi-Fi Signal/RF, Bluetooth HID, BLE OTA Firmware Update)
+            const std::string ip = id(apps).local_ip();
+            const int rssi = id(apps).wifi_rssi();
+            const bool ps = id(apps).wifi_power_save();
+            const char *q = rssi == 0 ? "" : (rssi >= -55 ? "Excellent" : (rssi >= -67 ? "Good" : (rssi >= -76 ? "Fair" : "Weak")));
+            std::string wifi_info;
+            if (!id(apps).wifi_on()) wifi_info = "Wi-Fi is off";
+            else if (ip.empty()) wifi_info = "Connecting to Wi-Fi...";
+            else wifi_info = ip + " · " + std::to_string(rssi) + " dBm" + (q[0] ? std::string(" (") + q + ")" : "");
 
-            it.print(m, y, id(f_label), S, "GHOSTING GUARD (FULL REFRESH)");
-            button_text(m, y + lbl6, bw3, bh6, "Auto (12)", id(ghost_guard)); zone(m, y + lbl6, bw3, bh6, "ghost:1");
-            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Partial", !id(ghost_guard)); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "ghost:0");
-            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Clean Now", false); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "ghost:now");
+            row_hdr(0, "WI-FI STATUS");
+            card(m, row_y(0) + lbl_h, s_w, bh, false);
+            auto *wf = pick_font(wifi_info, {id(f_medium), id(f_text_b), id(f_label)}, s_w - 20);
+            it.print(m + s_w / 2, row_y(0) + lbl_h + bh / 2, wf, S, TextAlign::CENTER,
+                     fit_text(wifi_info, wf, s_w - 20).c_str());
+
+            row_hdr(1, "WI-FI POWER & NETWORKS");
+            draw_row_btns(row_y(1) + lbl_h, bh,
+                          {"Max Power", "Power Save", "Networks ›"},
+                          {!ps, ps, false},
+                          {"wifips:max", "wifips:save", "app:wifi"});
+
+            row_hdr(2, "BLUETOOTH (KEYBOARD / HID)");
+            draw_row_btns(row_y(2) + lbl_h, bh,
+                          {"BT On", "BT Off", "Devices ›"},
+                          {id(bt_on), !id(bt_on), false},
+                          {"bt:1", "bt:0", "page:18"});
+
+            row_hdr(3, "BLE FIRMWARE UPDATE (OTA)");
+            const bool ota_on = id(apps).ble_ota_active();
+            std::string ota_stat = id(apps).ble_ota_status();
+            const int ota_btn_w = std::max(140, s_w / 3);
+            card(m, row_y(3) + lbl_h, ota_btn_w, bh, ota_on);
+            auto *of = pick_font(ota_on ? "Stop BLE OTA" : "Start BLE OTA", {id(f_text_b), id(f_label)}, ota_btn_w - 12);
+            it.print(m + ota_btn_w / 2, row_y(3) + lbl_h + bh / 2, of, ota_on ? W : S, TextAlign::CENTER,
+                     ota_on ? "Stop BLE OTA" : "Start BLE OTA");
+            zone(m, row_y(3) + lbl_h, ota_btn_w, bh, "bleota:toggle");
+            const int ota_sx = m + ota_btn_w + s_gap;
+            const int ota_sw = m + s_w - ota_sx;
+            card(m, row_y(3) + lbl_h, ota_sw, bh, false);
+            auto *osf = pick_font(ota_stat, {id(f_text), id(f_label)}, ota_sw - 16);
+            it.print(ota_sx + ota_sw / 2, row_y(3) + lbl_h + bh / 2, osf, S, TextAlign::CENTER,
+                     fit_text(ota_stat, osf, ota_sw - 16).c_str());
+
+            row_hdr(4, "WEB TOOLS & VOICE AI KEYS");
+            draw_row_btns(row_y(4) + lbl_h, bh,
+                          {"Files & AI QR", "Open Wi-Fi App"},
+                          {false, false},
+                          {"page:15", "app:wifi"});
           }
           break;
         }

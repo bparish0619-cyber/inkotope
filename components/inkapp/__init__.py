@@ -132,7 +132,7 @@ async def to_code(config):
         # SD card over SPI: FAT, SD protocol, and SDSPI drivers are otherwise disabled in ESPHome
         from esphome.components import esp32
 
-        for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "esp_driver_sdspi", "wear_levelling"):
+        for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "esp_driver_sdspi", "esp_driver_i2s", "wear_levelling"):
             esp32.include_builtin_idf_component(comp)
         esp32.require_fatfs()
         esp32.require_vfs_dir()

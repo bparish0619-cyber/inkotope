@@ -558,8 +558,11 @@ ctx.motion = {
   enable = function(_, on) sys.motion_enable(on ~= false) return true end,
   read = function() return sys.motion_read() end,
 }
--- Read device preferences (e.g. "ble_hid" = Bluetooth keyboard connected)
-ctx.prefs = { get = function(_, k) return sys.pref_get(tostring(k)) end }
+-- Read/write device preferences (e.g. "ble_hid", "ai_provider", API keys)
+ctx.prefs = {
+  get = function(_, k) return sys.pref_get(tostring(k)) end,
+  set = function(_, k, v) return sys.pref_set(tostring(k), tostring(v or "")) end,
+}
 -- Pin text to the clock screen: first line = title, remaining lines = body; "" clears the pin.
 -- kind: "note" or "todo" (for "todo", a web upload of /notes/todos.txt also updates the pin)
 ctx.clock_pin = {
@@ -786,6 +789,9 @@ ctx.wifi = {
   save = function(_, ssid, pw) return sys.wifi_save(tostring(ssid), pw and tostring(pw) or "") end,
   forget = function(_, ssid) return sys.wifi_forget(tostring(ssid)) end,
   enable = function(_, on) return sys.wifi_enable(on and true or false) end,
+  rssi = function() return sys.wifi_rssi() end,
+  power_save = function() return sys.wifi_ps_get() end,
+  set_power_save = function(_, on) return sys.wifi_ps_set(on and true or false) end,
 }
 
 local ha_poll_timer = nil
@@ -812,6 +818,15 @@ ctx.ha = {
     ha_poll_timer = ctx:after(150, poll)
     return true
   end,
+}
+
+ctx.audio = {
+  start = function(_, max_sec) return sys.audio_start(max_sec and int(max_sec) or 30) end,
+  stop = function() return sys.audio_stop() end,
+  save = function(_, path) return sys.audio_save(tostring(path)) end,
+  transcribe = function(_, provider) return sys.audio_transcribe(provider and tostring(provider) or "") end,
+  status = function() return sys.audio_status() end,
+  clear = function() return sys.audio_clear() end,
 }
 
 local handlers = {}

@@ -3,6 +3,8 @@
 #include "inkapp_wifi.h"
 #include "inkapp_ha.h"
 #include "inkapp_web.h"
+#include "inkapp_audio.h"
+#include "inkapp_ble_ota.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -1290,6 +1292,7 @@ void InkApp::begin_() {
   sd_register(L);
   wifi_register(L);
   ha_register(L);
+  audio_register(L);
   lua_setglobal(L, "__sys");
 
   lua_pushcfunction(L, l_traceback);
@@ -1410,6 +1413,7 @@ void InkApp::stop() {
   this->want_orientation(0);
   this->return_to_.clear();
   this->motion_wanted_ = false;
+  audio_stop_if_active();
 }
 
 void InkApp::finish_() {
@@ -1684,6 +1688,7 @@ void InkApp::job_done_() {
 void InkApp::loop() {
   ha_loop();
   sd_job_step();
+  ble_ota_loop();
   if (this->job_state_.load() == 3)
     this->job_done_();
   if (this->job_state_.load() == 0) {
@@ -1799,6 +1804,16 @@ void InkApp::ha_call(const std::string &service, const std::vector<std::pair<std
   ::esphome::inkapp::ha_call(service, data);
 }
 void InkApp::wifi_toggle() { wifi_set_enabled(!wifi_enabled()); }
+int InkApp::wifi_rssi() const { return ::esphome::inkapp::wifi_rssi(); }
+bool InkApp::wifi_power_save() const { return ::esphome::inkapp::wifi_power_save(); }
+void InkApp::wifi_set_power_save(bool on) { ::esphome::inkapp::wifi_set_power_save(on); }
+bool InkApp::ble_ota_start() { return ::esphome::inkapp::ble_ota_start(); }
+void InkApp::ble_ota_stop() { ::esphome::inkapp::ble_ota_stop(); }
+bool InkApp::ble_ota_active() const { return ::esphome::inkapp::ble_ota_active(); }
+int InkApp::ble_ota_state() const { return ::esphome::inkapp::ble_ota_state(); }
+int InkApp::ble_ota_pct() const { return ::esphome::inkapp::ble_ota_pct(); }
+std::string InkApp::ble_ota_status() const { return ::esphome::inkapp::ble_ota_status_text(); }
+void InkApp::ble_ota_gap_event(int event, void *param) { ::esphome::inkapp::ble_ota_gap_event(event, param); }
 
 void InkApp::key(const char *key, const char *phase) {
   if (this->L_ == nullptr) {
