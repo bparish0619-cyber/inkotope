@@ -1,19 +1,19 @@
--- Rechner – Taschenrechner für die reTerminal Sticky
--- Tasten nach dem Vorbild des Braun ET66 (Dieter Rams, Dietrich Lubs): Speicher, Prozent, Wurzel.
+-- Calculator – pocket calculator for the reTerminal Sticky
+-- Key layout inspired by the Braun ET66 (Dieter Rams, Dietrich Lubs): memory, percent, square root.
 -- atomlabor.de
 
 local C
 local zones = {}
-local acc, op, cur = nil, nil, "0"   -- Zwischenstand, offene Rechenart, Eingabe (Text)
-local neu = true                      -- nächste Ziffer beginnt eine neue Zahl
-local last_op, last_val = nil, nil    -- für wiederholtes =
+local acc, op, cur = nil, nil, "0"   -- accumulator, pending operator, current input (string)
+local is_new = true                  -- next digit starts a new number
+local last_op, last_val = nil, nil   -- for repeated =
 local mem = 0
-local verlauf = ""                    -- Zeile über dem Ergebnis
-local fehler = false
+local history = ""                   -- expression line above the result
+local has_error = false
 
 local function zone(x, y, w, h, fn) zones[#zones + 1] = { x = x, y = y, w = w, h = h, fn = fn } end
 
-local function zahl(s) return tonumber((s:gsub(",", "."))) or 0 end
+local function parse_num(s) return tonumber(s) or 0 end
 
 local function fmt(v)
   if v ~= v or v == math.huge or v == -math.huge then return nil end
@@ -22,21 +22,21 @@ local function fmt(v)
   if math.abs(v) >= 1e12 then s = string.format("%.6e", v)
   else
     s = string.format("%.10f", v):gsub("0+$", ""):gsub("%.$", "")
-    -- höchstens 12 Stellen anzeigen
-    local ganz = s:match("^%-?(%d+)") or ""
-    local platz = 12 - #ganz
-    if platz < 0 then s = string.format("%.6e", v)
+    -- display at most 12 digits
+    local int_part = s:match("^%-?(%d+)") or ""
+    local space = 12 - #int_part
+    if space < 0 then s = string.format("%.6e", v)
     elseif s:find("%.") then
-      s = string.format("%." .. math.max(0, platz) .. "f", v):gsub("0+$", ""):gsub("%.$", "")
+      s = string.format("%." .. math.max(0, space) .. "f", v):gsub("0+$", ""):gsub("%.$", "")
     end
   end
   if s == "-0" then s = "0" end
-  return (s:gsub("%.", ","))
+  return s
 end
 
 local SYM = { ["+"] = "+", ["-"] = "–", ["*"] = "×", ["/"] = "÷" }
 
-local function rechne(a, o, b)
+local function compute(a, o, b)
   if o == "+" then return a + b end
   if o == "-" then return a - b end
   if o == "*" then return a * b end
@@ -44,128 +44,128 @@ local function rechne(a, o, b)
   return b
 end
 
-local function setze(v)
+local function set_val(v)
   local s = fmt(v)
-  if not s then fehler = true; cur = "Fehler"; return end
+  if not s then has_error = true; cur = "Error"; return end
   cur = s
 end
 
 local function clear()
-  acc, op, cur, neu, last_op, last_val, verlauf, fehler = nil, nil, "0", true, nil, nil, "", false
+  acc, op, cur, is_new, last_op, last_val, history, has_error = nil, nil, "0", true, nil, nil, "", false
 end
 
-local function ziffer(d)
-  if fehler then clear() end
-  if neu then cur = "0"; neu = false end
-  if d == "," then
-    if not cur:find(",") then cur = cur .. "," end
+local function digit(d)
+  if has_error then clear() end
+  if is_new then cur = "0"; is_new = false end
+  if d == "." then
+    if not cur:find("%.") then cur = cur .. "." end
     return
   end
-  local stellen = #cur:gsub("[^%d]", "")
-  if stellen >= 12 then return end
+  local digits = #cur:gsub("[^%d]", "")
+  if digits >= 12 then return end
   if cur == "0" then cur = d elseif cur == "-0" then cur = "-" .. d else cur = cur .. d end
 end
 
-local function rechenart(o)
-  if fehler then return end
-  local v = zahl(cur)
-  if acc ~= nil and op and not neu then
-    local r = rechne(acc, op, v)
-    if not r then fehler = true; cur = "Fehler"; return end
+local function operator(o)
+  if has_error then return end
+  local v = parse_num(cur)
+  if acc ~= nil and op and not is_new then
+    local r = compute(acc, op, v)
+    if not r then has_error = true; cur = "Error"; return end
     acc = r
-    setze(r)
-  elseif acc == nil or not op or not neu then
+    set_val(r)
+  elseif acc == nil or not op or not is_new then
     acc = v
   end
   op = o
-  neu = true
+  is_new = true
   last_op = nil
-  verlauf = fmt(acc) .. " " .. SYM[o]
+  history = fmt(acc) .. " " .. SYM[o]
 end
 
-local function gleich()
-  if fehler then return end
-  local v = zahl(cur)
+local function equals()
+  if has_error then return end
+  local v = parse_num(cur)
   if op and acc ~= nil then
-    local r = rechne(acc, op, v)
-    verlauf = fmt(acc) .. " " .. SYM[op] .. " " .. fmt(v) .. " ="
+    local r = compute(acc, op, v)
+    history = fmt(acc) .. " " .. SYM[op] .. " " .. fmt(v) .. " ="
     last_op, last_val = op, v
-    if not r then fehler = true; cur = "Fehler"; op = nil; acc = nil; return end
-    setze(r)
+    if not r then has_error = true; cur = "Error"; op = nil; acc = nil; return end
+    set_val(r)
     acc, op = nil, nil
   elseif last_op then
-    local r = rechne(v, last_op, last_val)
-    verlauf = fmt(v) .. " " .. SYM[last_op] .. " " .. fmt(last_val) .. " ="
-    if not r then fehler = true; cur = "Fehler"; return end
-    setze(r)
+    local r = compute(v, last_op, last_val)
+    history = fmt(v) .. " " .. SYM[last_op] .. " " .. fmt(last_val) .. " ="
+    if not r then has_error = true; cur = "Error"; return end
+    set_val(r)
   end
-  neu = true
+  is_new = true
 end
 
-local function prozent()
-  if fehler then return end
-  local v = zahl(cur)
+local function percent()
+  if has_error then return end
+  local v = parse_num(cur)
   if acc ~= nil and (op == "+" or op == "-") then v = acc * v / 100
   else v = v / 100 end
-  setze(v)
-  neu = true
+  set_val(v)
+  is_new = true
 end
 
-local function wurzel()
-  if fehler then return end
-  local v = zahl(cur)
-  if v < 0 then fehler = true; cur = "Fehler"; return end
-  verlauf = "Wurzel aus " .. fmt(v)
-  setze(math.sqrt(v))
-  neu = true
+local function sqrt_op()
+  if has_error then return end
+  local v = parse_num(cur)
+  if v < 0 then has_error = true; cur = "Error"; return end
+  history = "sqrt(" .. fmt(v) .. ")"
+  set_val(math.sqrt(v))
+  is_new = true
 end
 
-local function vorzeichen()
-  if fehler then return end
+local function toggle_sign()
+  if has_error then return end
   if cur:sub(1, 1) == "-" then cur = cur:sub(2) elseif cur ~= "0" then cur = "-" .. cur end
 end
 
-local function zurueck()
-  if fehler then clear(); return end
-  if neu then return end
+local function backspace()
+  if has_error then clear(); return end
+  if is_new then return end
   cur = cur:sub(1, -2)
   if cur == "" or cur == "-" then cur = "0" end
 end
 
-local TASTEN = {
+local KEYS = {
   { { "C", "clear" }, { "+/–", "pm" }, { "%", "pct" }, { "√", "sqrt" }, { "÷", "/" } },
   { { "7" }, { "8" }, { "9" }, { "MR", "mr" }, { "×", "*" } },
   { { "4" }, { "5" }, { "6" }, { "M–", "m-" }, { "–", "-" } },
   { { "1" }, { "2" }, { "3" }, { "M+", "m+" }, { "+", "+" } },
-  { { "0" }, { ",", "," }, { "⌫", "back" }, { "MC", "mc" }, { "=", "=" } },
+  { { "0" }, { ".", "." }, { "⌫", "back" }, { "MC", "mc" }, { "=", "=" } },
 }
 
-local function druck(code)
-  if code:match("^%d$") or code == "," then ziffer(code)
+local function press(code)
+  if code:match("^%d$") or code == "." then digit(code)
   elseif code == "clear" then clear()
-  elseif code == "pm" then vorzeichen()
-  elseif code == "pct" then prozent()
-  elseif code == "sqrt" then wurzel()
-  elseif code == "back" then zurueck()
-  elseif code == "=" then gleich()
-  elseif code == "mr" then if fehler then clear() end; cur = fmt(mem); neu = true
+  elseif code == "pm" then toggle_sign()
+  elseif code == "pct" then percent()
+  elseif code == "sqrt" then sqrt_op()
+  elseif code == "back" then backspace()
+  elseif code == "=" then equals()
+  elseif code == "mr" then if has_error then clear() end; cur = fmt(mem); is_new = true
   elseif code == "mc" then mem = 0
   elseif code == "m+" or code == "m-" then
-    if not fehler then
-      if op and acc ~= nil and not neu then gleich() end
-      local v = zahl(cur)
+    if not has_error then
+      if op and acc ~= nil and not is_new then equals() end
+      local v = parse_num(cur)
       mem = mem + (code == "m+" and v or -v)
-      neu = true
+      is_new = true
     end
-  else rechenart(code) end
+  else operator(code) end
   C.state.mem = mem
 end
 
--- Wurzelzeichen und Rücktaste selbst zeichnen (nicht in jeder Schrift)
-local function wurzel_zeichen(g, cx, cy, c)
+-- Draw square-root and backspace glyphs directly (not present in every font)
+local function draw_sqrt_icon(g, cx, cy, c)
   g:polyline({ cx - 18, cy + 2, cx - 12, cy - 2, cx - 4, cy + 14, cx + 4, cy - 16, cx + 20, cy - 16 }, { color = c, line_width = 3 })
 end
-local function rueck_zeichen(g, cx, cy, c)
+local function draw_backspace_icon(g, cx, cy, c)
   local s = 16
   g:polyline({ cx - s, cy, cx - s // 2, cy - 12, cx + s, cy - 12, cx + s, cy + 12, cx - s // 2, cy + 12, cx - s, cy }, { color = c, line_width = 3 })
   g:line(cx - 3, cy - 6, cx + 8, cy + 6, { color = c, line_width = 3 })
@@ -175,20 +175,20 @@ end
 function on_draw(ctx, g)
   zones = {}
   local W, H = ctx.screen.width, ctx.screen.height
-  local quer = W > H
+  local landscape = W > H
   local m = 10
-  -- Anzeige
-  local dh = quer and 128 or 190
+  -- Display
+  local dh = landscape and 128 or 190
   g:rect(m, m, W - 2 * m, dh, { radius = 14, line_width = 3 })
   local kf = ctx.fonts:size(19, { bold = true })
   if mem ~= 0 then
     g:rect(m + 14, m + 12, 36, 26, { radius = 6, fill = true })
     g:text(m + 14, m + 12, 36, 26, "M", { font = kf, align = "center", valign = "middle", color = 0 })
   end
-  if verlauf ~= "" then
-    g:text(m + 60, m + 12, W - 2 * m - 76, 28, verlauf, { font = ctx.fonts:size(22), align = "right" })
+  if history ~= "" then
+    g:text(m + 60, m + 12, W - 2 * m - 76, 28, history, { font = ctx.fonts:size(22), align = "right" })
   end
-  if op and neu and not fehler then
+  if op and is_new and not has_error then
     g:text(m + 14, m + dh - 44, SYM[op], { font = ctx.fonts:size(32, { bold = true }) })
   end
   local zw = W - 2 * m - 70
@@ -198,25 +198,25 @@ function on_draw(ctx, g)
     if f:measure(cur) <= zw and f.height <= dh - 44 then break end
   end
   g:text(m + 50, m + dh - f.height - 6, zw, f.height, cur, { font = f, align = "right" })
-  -- Tasten
+  -- Keys
   local top = m + dh + 12
   local gap = 8
   local kw = (W - 2 * m - 4 * gap) // 5
   local kh = (H - top - m - 4 * gap) // 5
   local tf = ctx.fonts:size(kh >= 80 and 40 or 32, { bold = true })
   local sf = ctx.fonts:size(24, { bold = true })
-  for r, reihe in ipairs(TASTEN) do
-    for c, t in ipairs(reihe) do
+  for r, row in ipairs(KEYS) do
+    for c, t in ipairs(row) do
       local x = m + (c - 1) * (kw + gap)
       local y = top + (r - 1) * (kh + gap)
       local code = t[2] or t[1]
-      local dunkel = code == "=" or code == "clear"
-      local rechen = code == "+" or code == "-" or code == "*" or code == "/"
-      g:rect(x, y, kw, kh, { radius = 14, line_width = rechen and 4 or 2, fill = dunkel and true or nil })
-      local col = dunkel and 0 or 15
+      local dark = code == "=" or code == "clear"
+      local is_op = code == "+" or code == "-" or code == "*" or code == "/"
+      g:rect(x, y, kw, kh, { radius = 14, line_width = is_op and 4 or 2, fill = dark and true or nil })
+      local col = dark and 0 or 15
       local cx, cy = x + kw // 2, y + kh // 2
-      if code == "sqrt" then wurzel_zeichen(g, cx, cy, col)
-      elseif code == "back" then rueck_zeichen(g, cx, cy, col)
+      if code == "sqrt" then draw_sqrt_icon(g, cx, cy, col)
+      elseif code == "back" then draw_backspace_icon(g, cx, cy, col)
       else
         local lab = t[1]
         g:text(x, y, kw, kh, lab, { font = #lab > 1 and lab ~= "÷" and lab ~= "×" and lab ~= "–" and sf or tf,
@@ -235,7 +235,7 @@ function on_input(ctx, ev)
   if ev.type ~= "pointer" or ev.phase ~= "up" then return false end
   for _, z in ipairs(zones) do
     if ev.x >= z.x and ev.x < z.x + z.w and ev.y >= z.y and ev.y < z.y + z.h then
-      if z.fn == "back" and ev.gesture == "long" then clear() else druck(z.fn) end
+      if z.fn == "back" and ev.gesture == "long" then clear() else press(z.fn) end
       ctx:invalidate()
       return true
     end

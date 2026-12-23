@@ -24,7 +24,7 @@ namespace esphome {
 namespace inkapp {
 
 static const char *const TAG = "inkapp.ha";
-static const char *const TRENNER = "\xE2\x90\x9E";
+static const char *const SEPARATOR = "\xE2\x90\x9E";
 
 struct HaLink {
   std::string entity, attr;
@@ -43,14 +43,14 @@ static bool g_cfg_loaded = false;
 static std::mutex g_mx;
 static std::deque<HaJob> g_jobs;
 static PsString g_result;
-static bool g_result_da = false;
+static bool g_result_ready = false;
 static int g_status_code = 0;
-static std::string g_fehler;
+static std::string g_error;
 static bool g_remote = false;
-static uint32_t g_weg_seit = 0;
-static uint32_t g_naechste = 0;
-static bool g_abfrage_laeuft = false;
-static uint32_t g_letzte_ok = 0;
+static uint32_t g_away_since = 0;
+static uint32_t g_next_poll = 0;
+static bool g_poll_running = false;
+static uint32_t g_last_ok = 0;
 
 static bool g_lua_busy = false;
 static bool g_lua_done = false;
@@ -62,7 +62,7 @@ static std::string g_lua_err;
 static TaskHandle_t g_task = nullptr;
 #endif
 
-static void cfg_laden_() {
+static void load_cfg_() {
   if (g_cfg_loaded || g_self_app() == nullptr)
     return;
   std::string u = g_self_app()->pref_get("ha_url");
@@ -100,11 +100,11 @@ static std::string json_esc_(const std::string &s) {
   return o;
 }
 
-static std::string vorlage_() {
+static std::string template_() {
   std::string t;
   for (size_t i = 0; i < g_links.size(); i++) {
     if (i)
-      t += TRENNER;
+      t += SEPARATOR;
     auto &l = g_links[i];
     if (l.attr.empty())
       t += "{{ states('" + l.entity + "') }}";
@@ -144,10 +144,10 @@ static void worker_(void *) {
         g_lua_done = true;
       } else {
         g_status_code = status;
-        g_fehler = err;
+        g_error = err;
         if (j.kind == 0) {
           g_result = std::move(resp);
-          g_result_da = true;
+          g_result_ready = true;
         } else if (status < 200 || status >= 300) {
           ESP_LOGW(TAG, "Action %s: HTTP %d %s", j.path.c_str(), status, err.c_str());
         }
@@ -157,7 +157,7 @@ static void worker_(void *) {
 }
 #endif
 
-static void einreihen_(HaJob j) {
+static void enqueue_(HaJob j) {
 #ifdef USE_ESP32
   {
     std::lock_guard<std::mutex> lk(g_mx);
@@ -172,32 +172,32 @@ static void einreihen_(HaJob j) {
 #endif
 }
 
-static void abfragen_() {
-  if (g_links.empty() || g_abfrage_laeuft)
+static void poll_() {
+  if (g_links.empty() || g_poll_running)
     return;
-  g_abfrage_laeuft = true;
-  einreihen_({0, "/api/template", "{\"template\":\"" + json_esc_(vorlage_()) + "\"}"});
+  g_poll_running = true;
+  enqueue_({0, "/api/template", "{\"template\":\"" + json_esc_(template_()) + "\"}"});
 }
 
-static void anwenden_(const PsString &r) {
-  std::vector<std::string> teile;
+static void apply_(const PsString &r) {
+  std::vector<std::string> parts;
   size_t a = 0;
-  const size_t tl = strlen(TRENNER);
+  const size_t tl = strlen(SEPARATOR);
   for (;;) {
-    size_t e = r.find(TRENNER, a);
-    teile.emplace_back(r.data() + a, (e == PsString::npos ? r.size() : e) - a);
+    size_t e = r.find(SEPARATOR, a);
+    parts.emplace_back(r.data() + a, (e == PsString::npos ? r.size() : e) - a);
     if (e == PsString::npos)
       break;
     a = e + tl;
   }
-  if (teile.size() != g_links.size()) {
-    ESP_LOGW(TAG, "Response mismatch: %u instead of %u values", (unsigned) teile.size(), (unsigned) g_links.size());
+  if (parts.size() != g_links.size()) {
+    ESP_LOGW(TAG, "Response mismatch: %u instead of %u values", (unsigned) parts.size(), (unsigned) g_links.size());
     return;
   }
-  int neu = 0;
-  for (size_t i = 0; i < teile.size(); i++) {
+  int changed = 0;
+  for (size_t i = 0; i < parts.size(); i++) {
     auto &l = g_links[i];
-    std::string v = teile[i];
+    std::string v = parts[i];
     while (!v.empty() && (v.back() == ' ' || v.back() == '\n'))
       v.pop_back();
     if (v == "None")
@@ -206,10 +206,10 @@ static void anwenden_(const PsString &r) {
       continue;
     l.last = v;
     l.have = true;
-    neu++;
+    changed++;
     l.set(v);
   }
-  ESP_LOGI(TAG, "Fetched values via %s, %d changed", g_url.c_str(), neu);
+  ESP_LOGI(TAG, "Fetched values via %s, %d changed", g_url.c_str(), changed);
 }
 
 void ha_link(const std::string &entity, const std::string &attr, std::function<void(const std::string &)> set) {
@@ -217,59 +217,59 @@ void ha_link(const std::string &entity, const std::string &attr, std::function<v
 }
 
 void ha_loop() {
-  cfg_laden_();
+  load_cfg_();
   const uint32_t now = millis();
-  bool api_ok = false, wlan_ok = false;
+  bool api_ok = false, wifi_ok = false;
 #ifdef USE_API
   api_ok = api::global_api_server != nullptr && api::global_api_server->is_connected();
 #endif
 #ifdef USE_WIFI
-  wlan_ok = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
+  wifi_ok = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
 #endif
   if (api_ok) {
-    g_weg_seit = 0;
+    g_away_since = 0;
     g_remote = false;
     for (auto &l : g_links)
       l.have = false;
   } else {
-    if (g_weg_seit == 0)
-      g_weg_seit = now;
+    if (g_away_since == 0)
+      g_away_since = now;
     #ifdef USE_API
     const uint32_t wait_ms = 45000;
 #else
     const uint32_t wait_ms = 3000;
 #endif
-    bool r = wlan_ok && !g_url.empty() && !g_token.empty() && now - g_weg_seit > wait_ms;
+    bool r = wifi_ok && !g_url.empty() && !g_token.empty() && now - g_away_since > wait_ms;
     if (r && !g_remote) {
-      g_naechste = now;
+      g_next_poll = now;
     }
     g_remote = r;
   }
-  if (g_remote && !g_abfrage_laeuft && (int32_t) (now - g_naechste) >= 0) {
-    g_naechste = now + 60000;
-    abfragen_();
+  if (g_remote && !g_poll_running && (int32_t) (now - g_next_poll) >= 0) {
+    g_next_poll = now + 60000;
+    poll_();
   }
   PsString r;
-  bool da = false;
+  bool ready = false;
   int st = 0;
   std::string err;
   {
     std::lock_guard<std::mutex> lk(g_mx);
-    if (g_result_da) {
+    if (g_result_ready) {
       r = std::move(g_result);
-      g_result_da = false;
-      da = true;
+      g_result_ready = false;
+      ready = true;
       st = g_status_code;
-      err = g_fehler;
+      err = g_error;
     }
   }
-  if (da) {
-    g_abfrage_laeuft = false;
+  if (ready) {
+    g_poll_running = false;
     if (st >= 200 && st < 300 && err.empty()) {
-      g_letzte_ok = now;
-      anwenden_(r);
+      g_last_ok = now;
+      apply_(r);
     } else if (st == 401 || st == 403) {
-      g_naechste = now + 5 * 60000;
+      g_next_poll = now + 5 * 60000;
     }
   }
 }
@@ -278,7 +278,7 @@ bool ha_remote() { return g_remote; }
 
 void ha_poll_soon(uint32_t ms) {
   if (g_remote)
-    g_naechste = millis() + ms;
+    g_next_poll = millis() + ms;
 }
 
 void ha_call(const std::string &service, const std::vector<std::pair<std::string, std::string>> &data) {
@@ -294,12 +294,12 @@ void ha_call(const std::string &service, const std::vector<std::pair<std::string
     body += "\"" + json_esc_(data[i].first) + "\":\"" + json_esc_(data[i].second) + "\"";
   }
   body += "}";
-  einreihen_({1, "/api/services/" + service.substr(0, p) + "/" + service.substr(p + 1), body});
+  enqueue_({1, "/api/services/" + service.substr(0, p) + "/" + service.substr(p + 1), body});
   ha_poll_soon(1500);
 }
 
 std::string ha_status() {
-  cfg_laden_();
+  load_cfg_();
   if (g_url.empty() || g_token.empty())
     return "not configured";
   if (!g_remote)
@@ -309,10 +309,10 @@ std::string ha_status() {
     return "token rejected (401)";
   if (g_status_code == 403)
     return "blocked (403)";
-  if (g_letzte_ok != 0 && millis() - g_letzte_ok < 180000)
+  if (g_last_ok != 0 && millis() - g_last_ok < 180000)
     return "active via " + g_url;
-  if (!g_fehler.empty())
-    return "error: " + g_fehler;
+  if (!g_error.empty())
+    return "error: " + g_error;
   if (g_status_code != 0)
     return "error: HTTP " + std::to_string(g_status_code);
   return "connecting...";
@@ -354,7 +354,7 @@ namespace esphome {
 namespace inkapp {
 
 static int l_ha_config(lua_State *L) {
-  cfg_laden_();
+  load_cfg_();
   lua_createtable(L, 0, 4);
   lua_pushstring(L, g_url.c_str());
   lua_setfield(L, -2, "url");
@@ -387,7 +387,7 @@ static int l_ha_set(lua_State *L) {
 }
 
 static int l_ha_call(lua_State *L) {
-  cfg_laden_();
+  load_cfg_();
   if (g_url.empty() || g_token.empty()) {
     lua_pushnil(L);
     lua_pushstring(L, "not_configured");
@@ -401,13 +401,13 @@ static int l_ha_call(lua_State *L) {
     lua_pushstring(L, "invalid_service");
     return 2;
   }
-  einreihen_({1, "/api/services/" + service.substr(0, p) + "/" + service.substr(p + 1), std::move(body)});
+  enqueue_({1, "/api/services/" + service.substr(0, p) + "/" + service.substr(p + 1), std::move(body)});
   lua_pushboolean(L, true);
   return 1;
 }
 
 static int l_ha_query(lua_State *L) {
-  cfg_laden_();
+  load_cfg_();
   if (g_url.empty() || g_token.empty()) {
     lua_pushnil(L);
     lua_pushstring(L, "not_configured");
@@ -427,7 +427,7 @@ static int l_ha_query(lua_State *L) {
     g_lua_err.clear();
     g_lua_status = 0;
   }
-  einreihen_({2, "/api/template", "{\"template\":\"" + json_esc_(tpl) + "\"}"});
+  enqueue_({2, "/api/template", "{\"template\":\"" + json_esc_(tpl) + "\"}"});
   lua_pushboolean(L, true);
   return 1;
 }

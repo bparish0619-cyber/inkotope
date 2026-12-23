@@ -1,4 +1,4 @@
-"""InkApp-Laufzeit: Lua-Apps im Stil der Xteink-InkApps auf ESPHome-Displays."""
+"""InkApp runtime: Xteink-style Lua apps on ESPHome displays."""
 
 from pathlib import Path
 
@@ -74,7 +74,7 @@ def _bytes(v: str) -> int:
 
 
 def _raw(text: str) -> cg.RawExpression:
-    # Einzeilig mit Escapes: ESPHome rückt mehrzeilige Ausdrücke ein, das würde Rohtexte verändern
+    # Single-line with escapes: ESPHome indents multi-line expressions, which would alter raw text
     return cg.RawExpression(cpp_string_escape(text))
 
 
@@ -92,8 +92,8 @@ async def to_code(config):
     cg.add(var.set_base_url(url))
     cg.add(var.set_memory_limit(_bytes(config[CONF_MEMORY_LIMIT])))
     prelude = (Path(__file__).parent / "prelude.lua").read_text(encoding="utf-8")
-    eingabe = (Path(__file__).parent / "eingabe.lua").read_text(encoding="utf-8")
-    prelude = prelude.replace("--@EINGABE@", eingabe)
+    input_lua = (Path(__file__).parent / "input.lua").read_text(encoding="utf-8")
+    prelude = prelude.replace("--@INPUT@", input_lua)
     cg.add(var.set_prelude(_raw(prelude)))
     for app in config[CONF_APPS]:
         if "directory" in app:
@@ -118,18 +118,18 @@ async def to_code(config):
         if app["orientation"] != "any":
             cg.add(var.set_builtin_orientation(app["id"], 1 if app["orientation"] == "portrait" else 2))
     cg.add_define("USE_INKAPP")
-    # WLAN-App: Suchergebnisse der WLAN-Komponente behalten (Rückfall, wenn sie gerade selbst sucht)
+    # Wi-Fi app: keep scan results from the Wi-Fi component (fallback while it is scanning itself)
     if "wifi" in CORE.loaded_integrations:
         from esphome.components import wifi
 
         wifi.request_wifi_scan_results()
-    # Bilder von der SD-Karte: dieselben Decoder wie online_image (JPEGDEC, pngle)
+    # Images from the SD card: same decoders as online_image (JPEGDEC, pngle)
     from esphome.components.runtime_image import IMAGE_FORMATS
 
     IMAGE_FORMATS["JPEG"].actions()
     IMAGE_FORMATS["PNG"].actions()
     if CORE.is_esp32:
-        # SD-Karte über SPI: FAT, SD-Protokoll und SDSPI-Treiber sind in ESPHome sonst abgeschaltet
+        # SD card over SPI: FAT, SD protocol, and SDSPI drivers are otherwise disabled in ESPHome
         from esphome.components import esp32
 
         for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "esp_driver_sdspi", "wear_levelling"):
@@ -138,5 +138,5 @@ async def to_code(config):
         esp32.require_vfs_dir()
         esp32.add_idf_sdkconfig_option("CONFIG_FATFS_API_ENCODING_UTF_8", True)
         esp32.add_idf_sdkconfig_option("CONFIG_FATFS_CODEPAGE_850", True)
-        # FAT-Puffer ins interne RAM: der SD-Treiber liest per DMA, PSRAM liefert dann veraltete Daten
+        # Keep FAT buffers in internal RAM: the SD driver uses DMA, and PSRAM returns stale data
         esp32.add_idf_sdkconfig_option("CONFIG_FATFS_ALLOC_PREFER_EXTRAM", False)

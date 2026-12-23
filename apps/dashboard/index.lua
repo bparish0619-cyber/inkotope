@@ -1,5 +1,5 @@
--- Inkotope v1.3 - Smart Home Dashboard, Spotify (with Cover), Calendar & Weather, Rollos, Bus & Details
--- v50 UI Quality - English first, German selectable (ctx.i18n) - License: MIT
+-- Inkotope v1.3 - Smart Home Dashboard, Spotify (with Cover), Calendar & Weather, Blinds, Bus & Details
+-- v50 UI Quality - English - License: MIT
 
 local C
 local W, H = 800, 480
@@ -16,7 +16,7 @@ local poll_timer = nil
 local query_busy = false
 local detail_target = nil
 local detail_loading = false
-local TRENNER = "\xE2\x90\x9E"
+local SEP = "\xE2\x90\x9E"
 
 -- Spotify cover cache
 local cover_url_loaded = ""
@@ -27,65 +27,61 @@ local gal_files, gal_idx, gal_layer, gal_loaded = {}, 1, nil, ""
 local gal_scanned, gal_loading, gal_err = false, false, false
 
 local STR = {
-  setup_title = { en = "Inkotope Setup", de = "Inkotope Einrichtung" },
-  done_btn    = { en = "Finish ›", de = "Fertig ›" },
-  welcome_h   = { en = "Welcome to Inkotope", de = "Willkommen bei Inkotope" },
-  welcome_b   = { en = "Choose your language and start right away, or connect Wi-Fi and Home Assistant.",
-                  de = "Wähle deine Sprache und starte sofort, oder verbinde WLAN und Home Assistant." },
-  solo_btn    = { en = "Start Standalone", de = "Standalone starten" },
-  ha_btn      = { en = "Connect Home Assistant ›", de = "Mit Home Assistant ›" },
-  wifi_h      = { en = "Step 2: Wi-Fi", de = "Schritt 2: WLAN" },
-  wifi_open   = { en = "Open Wi-Fi App", de = "WLAN-App öffnen" },
-  next_btn    = { en = "Continue ›", de = "Weiter ›" },
-  ha_h        = { en = "Step 3: Home Assistant", de = "Schritt 3: Home Assistant" },
-  ha_cfg      = { en = "Configure HA", de = "HA einrichten" },
-  sd_h        = { en = "Step 4: dashboard.json", de = "Schritt 4: dashboard.json" },
-  on          = { en = "On", de = "An" },
-  off         = { en = "Off", de = "Aus" },
-  open_lbl    = { en = "Open ›", de = "Öffnen ›" },
-  run_lbl     = { en = "Run", de = "Ausführen" },
-  long_more   = { en = "hold = details", de = "lang = mehr" },
-  nothing     = { en = "Nothing playing", de = "Gerade läuft nichts" },
-  tap_spkr    = { en = "tap = switch speaker", de = "tippen = Lautsprecher" },
-  cover_load  = { en = "Loading cover...", de = "Cover lädt..." },
-  r_is_open   = { en = "open", de = "offen" },
-  r_is_closed = { en = "closed", de = "zu" },
-  no_covers   = { en = "No blinds configured. Add \"covers\" to the \"rollos\" page in /dashboard.json.",
-                  de = "Keine Rollos eingerichtet. Trage \"covers\" bei der Seite \"rollos\" in /dashboard.json ein." },
-  no_stops    = { en = "No stops configured. Add \"stops\" to the \"bus\" page in /dashboard.json.",
-                  de = "Keine Haltestellen eingerichtet. Trage \"stops\" bei der Seite \"bus\" in /dashboard.json ein." },
-  no_cover    = { en = "No cover", de = "Kein Cover" },
-  loading     = { en = "Loading details...", de = "Details werden geladen..." },
-  brightness  = { en = "BRIGHTNESS", de = "HELLIGKEIT" },
-  color_temp  = { en = "COLOR TEMP", de = "FARBTEMPERATUR" },
-  color       = { en = "COLOR", de = "FARBE" },
-  last24      = { en = "LAST 24 HOURS", de = "LETZTE 24 STUNDEN" },
-  h24_ago     = { en = "24h ago", de = "vor 24 h" },
-  h12_ago     = { en = "12h ago", de = "vor 12 h" },
-  now         = { en = "now", de = "jetzt" },
-  no_data     = { en = "No data yet", de = "Noch keine Daten" },
-  no_deps     = { en = "No departures", de = "Keine Abfahrten" },
-  on_time     = { en = "on time", de = "pünktlich" },
-  cancelled   = { en = "cancelled", de = "fällt aus" },
-  scheduled   = { en = "scheduled", de = "laut Plan" },
-  events_hdr  = { en = "EVENTS TODAY & TOMORROW", de = "TERMINE HEUTE & MORGEN" },
-  no_events   = { en = "No upcoming events", de = "Keine Termine" },
-  weather_hdr = { en = "WEATHER", de = "WETTER" },
-  today       = { en = "Today", de = "Heute" },
-  tomorrow    = { en = "Tomorrow", de = "Morgen" },
-  open_all    = { en = "Open All", de = "Alle auf" },
-  close_all   = { en = "Close All", de = "Alle zu" },
-  r_open      = { en = "Open", de = "Auf" },
-  r_stop      = { en = "Stop", de = "Stopp" },
-  r_close     = { en = "Close", de = "Zu" },
-  gal_load    = { en = "Loading image...", de = "Bild wird geladen..." },
-  gal_err     = { en = "Could not load image", de = "Bild konnte nicht geladen werden" },
-  gal_big     = { en = "Image too large (max. 2 MB)", de = "Bild zu groß (max. 2 MB)" },
-  gal_empty   = { en = "No images found. Copy JPG/PNG/BMP files to /bilder or /photos on the SD card.",
-                  de = "Keine Bilder gefunden. Kopiere JPG/PNG/BMP-Dateien in /bilder oder /photos auf die SD-Karte." },
+  setup_title = "Inkotope Setup",
+  done_btn    = "Finish ›",
+  welcome_h   = "Welcome to Inkotope",
+  welcome_b   = "Start right away in standalone mode, or connect Wi-Fi and Home Assistant.",
+  solo_btn    = "Start Standalone",
+  ha_btn      = "Connect Home Assistant ›",
+  wifi_h      = "Step 2: Wi-Fi",
+  wifi_open   = "Open Wi-Fi App",
+  next_btn    = "Continue ›",
+  ha_h        = "Step 3: Home Assistant",
+  ha_cfg      = "Configure HA",
+  sd_h        = "Step 4: dashboard.json",
+  on          = "On",
+  off         = "Off",
+  open_lbl    = "Open ›",
+  run_lbl     = "Run",
+  long_more   = "hold = details",
+  nothing     = "Nothing playing",
+  tap_spkr    = "tap = switch speaker",
+  cover_load  = "Loading cover...",
+  r_is_open   = "open",
+  r_is_closed = "closed",
+  no_covers   = "No blinds configured. Add \"covers\" to the \"blinds\" page in /dashboard.json.",
+  no_stops    = "No stops configured. Add \"stops\" to the \"bus\" page in /dashboard.json.",
+  no_cover    = "No cover",
+  loading     = "Loading details...",
+  brightness  = "BRIGHTNESS",
+  color_temp  = "COLOR TEMP",
+  color       = "COLOR",
+  last24      = "LAST 24 HOURS",
+  h24_ago     = "24h ago",
+  h12_ago     = "12h ago",
+  now         = "now",
+  no_data     = "No data yet",
+  no_deps     = "No departures",
+  on_time     = "on time",
+  cancelled   = "cancelled",
+  scheduled   = "scheduled",
+  events_hdr  = "EVENTS TODAY & TOMORROW",
+  no_events   = "No upcoming events",
+  weather_hdr = "WEATHER",
+  today       = "Today",
+  tomorrow    = "Tomorrow",
+  open_all    = "Open All",
+  close_all   = "Close All",
+  r_open      = "Open",
+  r_stop      = "Stop",
+  r_close     = "Close",
+  gal_load    = "Loading image...",
+  gal_err     = "Could not load image",
+  gal_big     = "Image too large (max. 2 MB)",
+  gal_empty   = "No images found. Copy JPG/PNG/BMP files to /photos on the SD card.",
 }
 
-local function T(k) return C.i18n:t(k, STR) end
+local function T(k) return STR[k] or k end
 local function F(px, bold) return C.fonts:size(px, { bold = bold }) end
 local function zone(x, y, w, h, fn) zones[#zones + 1] = { x = x, y = y, w = w, h = h, fn = fn } end
 local function hit(x, y)
@@ -188,28 +184,28 @@ local function draw_weather_icon(g, state_str, cx, cy, r, fg)
 end
 
 -- ------------------------------------------------------------------ v50 Crisp MDI Icons (with Vector Fallback)
--- Ordered list so specific keywords (e.g. licht, tuer, muell, wasser) match before generic ones
+-- Ordered list so specific keywords (e.g. light, door, trash, water) match before generic ones
 local MDI_LIST = {
-  { "licht",    "\u{F0335}" }, { "light",    "\u{F0335}" }, { "lampe",   "\u{F0335}" },
-  { "lytmi",    "\u{F0335}" }, { "awtrix",   "\u{F0335}" }, { "baum",    "\u{F0335}" },
-  { "sideboard","\u{F0335}" }, { "couch",    "\u{F0335}" }, { "socket",  "\u{F0335}" },
-  { "tür",      "\u{F033E}" }, { "tuer",     "\u{F033E}" }, { "lock",    "\u{F033E}" }, { "schloss", "\u{F033E}" },
-  { "müll",     "\u{F0A7A}" }, { "muell",    "\u{F0A7A}" }, { "trash",   "\u{F0A7A}" },
-  { "wasser",   "\u{F058C}" }, { "water",    "\u{F058C}" }, { "feuchte", "\u{F058C}" }, { "humidity","\u{F058C}" },
-  { "strom",    "\u{F0241}" }, { "effizienz","\u{F0241}" }, { "kwh",     "\u{F0241}" }, { "power",   "\u{F0241}" },
-  { "fenster",  "\u{F05AE}" }, { "window",   "\u{F05AE}" },
-  { "wetter",   "\u{F0595}" }, { "weather",  "\u{F0595}" },
-  { "zuhause",  "\u{F02DC}" }, { "home",     "\u{F02DC}" },
-  { "kueche",   "\u{F0B74}" }, { "küche",    "\u{F0B74}" }, { "kitchen", "\u{F0B74}" },
-  { "ess",      "\u{F0A70}" }, { "dining",   "\u{F0A70}" },
-  { "wohn",     "\u{F04B9}" }, { "living",   "\u{F04B9}" },
-  { "buero",    "\u{F095F}" }, { "büro",     "\u{F095F}" }, { "office",  "\u{F095F}" },
-  { "bad",      "\u{F09A0}" }, { "bath",     "\u{F09A0}" },
-  { "haus",     "\u{F050F}" }, { "klima",    "\u{F050F}" }, { "temp",    "\u{F050F}" },
-  { "außen",    "\u{F050F}" }, { "aussen",   "\u{F050F}" }, { "vorlauf", "\u{F050F}" }, { "sonde",   "\u{F050F}" },
-  { "rollo",    "\u{F00AC}" }, { "cover",    "\u{F00AC}" }, { "blind",   "\u{F00AC}" },
+  { "light",    "\u{F0335}" }, { "lamp",     "\u{F0335}" },
+  { "lytmi",    "\u{F0335}" }, { "awtrix",   "\u{F0335}" }, { "tree",     "\u{F0335}" },
+  { "sideboard","\u{F0335}" }, { "couch",    "\u{F0335}" }, { "socket",   "\u{F0335}" },
+  { "door",     "\u{F033E}" }, { "lock",     "\u{F033E}" },
+  { "trash",    "\u{F0A7A}" },
+  { "water",    "\u{F058C}" }, { "humidity", "\u{F058C}" },
+  { "efficiency","\u{F0241}" }, { "kwh",     "\u{F0241}" }, { "power",    "\u{F0241}" },
+  { "window",   "\u{F05AE}" },
+  { "weather",  "\u{F0595}" },
+  { "home",     "\u{F02DC}" },
+  { "kitchen",  "\u{F0B74}" },
+  { "dining",   "\u{F0A70}" },
+  { "living",   "\u{F04B9}" },
+  { "office",   "\u{F095F}" },
+  { "bath",     "\u{F09A0}" },
+  { "climate",  "\u{F050F}" }, { "temp",     "\u{F050F}" },
+  { "outdoor",  "\u{F050F}" }, { "supply",   "\u{F050F}" }, { "probe",    "\u{F050F}" },
+  { "cover",    "\u{F00AC}" }, { "blind",    "\u{F00AC}" },
   { "bus",      "\u{F00E7}" },
-  { "kalend",   "\u{F00F0}" }, { "termin",   "\u{F00F0}" }, { "cal",     "\u{F00F0}" },
+  { "event",    "\u{F00F0}" }, { "cal",      "\u{F00F0}" },
   { "toggle",   "\u{F0336}" },
 }
 
@@ -236,7 +232,7 @@ local function draw_room_icon(g, key, cx, cy, s, fg)
   local bg = (fg == 15) and 0 or 15
   key = tostring(key or ""):lower()
 
-  if key:find("kueche") or key:find("kitchen") then
+  if key:find("kitchen") then
     g:line(cx - 9, cy - r + 2, cx - 9, cy - r - 6, { color = fg, line_width = 2 })
     g:line(cx,     cy - r,     cx,     cy - r - 8, { color = fg, line_width = 2 })
     g:line(cx + 9, cy - r + 2, cx + 9, cy - r - 6, { color = fg, line_width = 2 })
@@ -244,35 +240,35 @@ local function draw_room_icon(g, key, cx, cy, s, fg)
     g:rect(cx - r + 3, cy - 7, s - 6, r + 6, { radius = 6, color = fg, line_width = 3 })
     g:line(cx - r, cy - 7, cx + r, cy - 7, { color = fg, line_width = 3 })
     g:rect(cx - r + 8, cy - 1, 8, 4, { radius = 2, fill = fg })
-  elseif key:find("ess") or key:find("dining") then
+  elseif key:find("dining") then
     g:line(cx, cy - r, cx, cy - 12, { color = fg, line_width = 2 })
     g:polygon({ cx, cy - 13, cx - 14, cy - 3, cx + 14, cy - 3 }, { fill = fg })
     g:circle(cx, cy - 1, 3, { fill = fg })
     g:rect(cx - r + 2, cy + 5, s - 4, 5, { radius = 2, fill = fg })
     g:line(cx - r + 7, cy + 10, cx - r + 7, cy + r, { color = fg, line_width = 3 })
     g:line(cx + r - 7, cy + 10, cx + r - 7, cy + r, { color = fg, line_width = 3 })
-  elseif key:find("wohn") or key:find("living") then
+  elseif key:find("living") then
     g:rect(cx - r + 6, cy - 11, s - 12, 11, { radius = 4, color = fg, line_width = 3 })
     g:rect(cx - r + 1, cy - 1, s - 2, 13, { radius = 4, fill = fg })
     g:rect(cx - r + 4, cy + 1, s - 8, 5, { radius = 2, color = bg, line_width = 1 })
     g:line(cx - r + 6, cy + 12, cx - r + 6, cy + r, { color = fg, line_width = 3 })
     g:line(cx + r - 6, cy + 12, cx + r - 6, cy + r, { color = fg, line_width = 3 })
-  elseif key:find("buero") or key:find("office") then
+  elseif key:find("office") then
     g:rect(cx - r + 2, cy - r + 3, s - 4, s - 15, { radius = 4, color = fg, line_width = 3 })
     g:line(cx - r + 5, cy + r - 14, cx + r - 5, cy + r - 14, { color = fg, line_width = 2 })
     g:line(cx, cy + r - 11, cx, cy + r - 3, { color = fg, line_width = 3 })
     g:line(cx - 11, cy + r - 2, cx + 11, cy + r - 2, { color = fg, line_width = 3 })
-  elseif key:find("bad") or key:find("bath") then
+  elseif key:find("bath") then
     g:polygon({ cx - 2, cy - r + 2, cx - 13, cy + 3, cx - 1, cy + 3 }, { fill = fg })
     g:line(cx - 7, cy + 6, cx - 9, cy + 11, { color = fg, line_width = 2 })
     g:line(cx - 2, cy + 6, cx - 4, cy + 12, { color = fg, line_width = 2 })
     g:circle(cx + 7, cy + 11, 9, { fill = fg })
-  elseif key:find("haus") or key:find("klima") or key:find("home") then
+  elseif key:find("climate") or key:find("home") then
     g:rect(cx + 6, cy - r + 2, 6, 10, { fill = fg })
     g:polygon({ cx, cy - r + 1, cx - r + 1, cy - 2, cx + r - 1, cy - 2 }, { fill = fg })
     g:rect(cx - r + 6, cy - 2, s - 12, r + 2, { color = fg, line_width = 3 })
     g:rect(cx - 4, cy + 4, 8, r - 4, { fill = fg })
-  elseif key:find("rollo") or key:find("cover") or key:find("blind") then
+  elseif key:find("cover") or key:find("blind") then
     g:rect(cx - r + 3, cy - r + 3, s - 6, s - 6, { radius = 3, color = fg, line_width = 3 })
     for yy = cy - r + 9, cy + 2, 6 do
       g:line(cx - r + 6, yy, cx + r - 6, yy, { color = fg, line_width = 2 })
@@ -287,7 +283,7 @@ local function draw_room_icon(g, key, cx, cy, s, fg)
     g:circle(cx - 8, cy + r - 5, 2, { fill = bg })
     g:circle(cx + 8, cy + r - 5, 4, { fill = fg })
     g:circle(cx + 8, cy + r - 5, 2, { fill = bg })
-  elseif key:find("kalend") or key:find("wetter") or key:find("cal") then
+  elseif key:find("weather") or key:find("cal") then
     g:rect(cx - r + 3, cy - r + 5, s - 6, s - 8, { radius = 4, color = fg, line_width = 3 })
     g:rect(cx - r + 3, cy - r + 5, s - 6, 11, { fill = fg })
     g:line(cx - 7, cy - r + 1, cx - 7, cy - r + 7, { color = fg, line_width = 2 })
@@ -323,11 +319,11 @@ local function find_page(id)
   return cfg.pages[1]
 end
 
--- Seiten mit Sonderansicht holen ihre Entitäten aus dashboard.json:
---   {"id":"rollos","covers":[{"entity":"cover.x","label":"Kitchen"}, ...]}       (bis zu 3)
---   {"id":"bus","stops":[{"entity":"input_text.x","label":"Main St"}, ...],     (bis zu 2)
+-- Special-view pages read their entities from dashboard.json:
+--   {"id":"blinds","covers":[{"entity":"cover.x","label":"Kitchen"}, ...]}      (up to 3)
+--   {"id":"bus","stops":[{"entity":"input_text.x","label":"Main St"}, ...],     (up to 2)
 --    "refresh_service":"script.departures"}
---   {"id":"kalender","weather_entity":"weather.home"}
+--   {"id":"calendar","weather_entity":"weather.home"}
 local function page_cfg(id)
   if cfg and cfg.pages then
     for _, p in ipairs(cfg.pages) do if p.id == id then return p end end
@@ -336,7 +332,7 @@ local function page_cfg(id)
 end
 local function covers_cfg()
   local out = {}
-  for _, c in ipairs(page_cfg("rollos").covers or {}) do
+  for _, c in ipairs(page_cfg("blinds").covers or {}) do
     if type(c) == "table" and c.entity and #out < 3 then out[#out + 1] = c end
   end
   return out
@@ -348,7 +344,7 @@ local function stops_cfg()
   end
   return out
 end
-local function weather_entity() return page_cfg("kalender").weather_entity or "weather.home" end
+local function weather_entity() return page_cfg("calendar").weather_entity or "weather.home" end
 local function bus_refresh()
   local svc = page_cfg("bus").refresh_service
   if type(svc) == "string" and svc ~= "" then C.ha:call(svc, {}) end
@@ -362,9 +358,9 @@ local function collect_entities()
     if not seen[key] then seen[key] = true; list[#list + 1] = { key = key, entity = ent, attr = attr } end
   end
   for _, e in ipairs({
-    "sensor.sticky_musik", "sensor.sticky_cover_url", "input_text.sticky_detail",
-    "sensor.sticky_termine", "sensor.sticky_wetter",
-    "sensor.sticky_wetter_heute", "sensor.sticky_wetter_morgen",
+    "sensor.sticky_music", "sensor.sticky_cover_url", "input_text.sticky_detail",
+    "sensor.sticky_events", "sensor.sticky_weather",
+    "sensor.sticky_weather_today", "sensor.sticky_weather_tomorrow",
   }) do add(e, nil) end
   add(weather_entity(), nil)
   for _, c in ipairs(covers_cfg()) do add(c.entity, nil); add(c.entity, "current_position") end
@@ -385,7 +381,7 @@ local function fetch_cover_if_needed()
   local u = states["sensor.sticky_cover_url"] or ""
   if u == "" or u == "-" or u == "unknown" or u == "unavailable" then
     if cover_layer then cover_layer:release(); cover_layer = nil end
-  if gal_layer then gal_layer:release(); gal_layer = nil end
+    if gal_layer then gal_layer:release(); gal_layer = nil end
     cover_url_loaded = ""
     return
   end
@@ -444,12 +440,12 @@ function _G.ha_refresh()
     parts[#parts + 1] = (e.attr and e.attr ~= "") and ("{{ state_attr('" .. e.entity .. "','" .. e.attr .. "') }}") or ("{{ states('" .. e.entity .. "') }}")
   end
   query_busy = true
-  C.ha:template(table.concat(parts, TRENNER), function(_, res)
+  C.ha:template(table.concat(parts, SEP), function(_, res)
     query_busy = false
     if res.ok and type(res.body) == "string" then
       local vals, pos = {}, 1
       while true do
-        local a, b = res.body:find(TRENNER, pos, true)
+        local a, b = res.body:find(SEP, pos, true)
         if not a then vals[#vals + 1] = res.body:sub(pos); break end
         vals[#vals + 1] = res.body:sub(pos, a - 1)
         pos = b + 1
@@ -479,7 +475,7 @@ local function open_detail(entity)
   detail_target = entity
   detail_loading = true
   view = "detail"
-  C.ha:call("script.sticky_detail", { ziel = entity })
+  C.ha:call("script.sticky_detail", { target = entity })
   C:invalidate()
   schedule_poll(1200)
 end
@@ -494,55 +490,53 @@ local function draw_setup(g)
   if setup_step == 1 then
     g:text(m, 76, W - 2 * m, 36, T("welcome_h"), { font = F(28, true) })
     g:text(m, 120, W - 2 * m, 76, T("welcome_b"), { font = F(19), wrap = true })
-    btn(g, m, 214, 160, 48, "English", function() C.i18n:set_locale("en"); C:invalidate() end, C.i18n.locale == "en")
-    btn(g, m + 172, 214, 160, 48, "Deutsch", function() C.i18n:set_locale("de"); C:invalidate() end, C.i18n.locale == "de")
     btn(g, m, by, bw, 60, T("solo_btn"), function() C:quit() end, false)
     btn(g, m + bw + 16, by, bw, 60, T("ha_btn"), function() setup_step = 2; C:invalidate() end, true)
   elseif setup_step == 2 then
     local st = C.wifi.status() or {}
     g:text(m, 84, W - 2 * m, 36, T("wifi_h"), { font = F(26, true) })
     g:text(m, 130, W - 2 * m, 80, st.connected and ("Wi-Fi: " .. tostring(st.ssid) .. " (" .. tostring(st.ip) .. ")") or "Not connected yet.", { font = F(20), wrap = true })
-    btn(g, m, by, bw, 60, T("wifi_open"), function() C:launch("wlan") end, not st.connected)
+    btn(g, m, by, bw, 60, T("wifi_open"), function() C:launch("wifi") end, not st.connected)
     btn(g, m + bw + 16, by, bw, 60, T("next_btn"), function() setup_step = 3; C:invalidate() end, st.connected)
   elseif setup_step == 3 then
     local hac = C.ha.config() or {}
     g:text(m, 84, W - 2 * m, 36, T("ha_h"), { font = F(26, true) })
     g:text(m, 130, W - 2 * m, 100, "URL: " .. (hac.url ~= "" and hac.url or "-") .. "\nToken: " .. (hac.token and "saved" or "missing"), { font = F(20), wrap = true })
-    btn(g, m, by, bw, 60, T("ha_cfg"), function() C:launch("wlan") end, not (hac.url ~= "" and hac.token))
+    btn(g, m, by, bw, 60, T("ha_cfg"), function() C:launch("wifi") end, not (hac.url ~= "" and hac.token))
     btn(g, m + bw + 16, by, bw, 60, T("next_btn"), function() setup_step = 4; C:invalidate() end, (hac.url ~= "" and hac.token))
   else
     local has_sd = C.sd:available()
     local has_json = has_sd and C.sd:exists("/dashboard.json")
     g:text(m, 84, W - 2 * m, 36, T("sd_h"), { font = F(26, true) })
-    g:text(m, 130, W - 2 * m, 110, has_json and "/dashboard.json ready!" or "Upload /dashboard.json via http://inkotope.local/dateien", { font = F(20), wrap = true })
+    g:text(m, 130, W - 2 * m, 110, has_json and "/dashboard.json ready!" or "Upload /dashboard.json via http://inkotope.local/files", { font = F(20), wrap = true })
     btn(g, m, by, bw, 60, T("done_btn"), function() C:quit() end, true)
   end
 end
 
 -- ------------------------------------------------------------------ v50 Calendar & Weather View
 local function draw_calendar_weather(g)
-  local m, hoch = 18, H > W
+  local m, portrait = 18, H > W
   local y0 = 68
-  local sp = hoch and (W - 2 * m) or ((W - 3 * m) // 2)
-  local t_end = hoch and 430 or (H - 12)
+  local col_w = portrait and (W - 2 * m) or ((W - 3 * m) // 2)
+  local ev_end = portrait and 430 or (H - 12)
 
   -- Left / Top: Events
-  g:text(m, y0, sp, 22, T("events_hdr"), { font = F(15, true) })
-  g:rect(m, y0 + 24, sp, 3, { fill = 15 })
+  g:text(m, y0, col_w, 22, T("events_hdr"), { font = F(15, true) })
+  g:rect(m, y0 + 24, col_w, 3, { fill = 15 })
   local y = y0 + 36
-  local ts = states["sensor.sticky_termine"] or ""
+  local ts = states["sensor.sticky_events"] or ""
   if ts == "" or ts == "-" or ts == "unknown" then
-    g:text(m, y, sp, 28, T("no_events"), { font = F(19) })
+    g:text(m, y, col_w, 28, T("no_events"), { font = F(19) })
   else
     for _, line in ipairs(split(ts, "\n")) do
-      if y + 24 > t_end then break end
+      if y + 24 > ev_end then break end
       if line ~= "" then
         local bar = line:find("|", 1, true)
-        local wann = bar and line:sub(1, bar - 1) or ""
-        local was  = bar and line:sub(bar + 1) or line
+        local when_txt = bar and line:sub(1, bar - 1) or ""
+        local what_txt = bar and line:sub(bar + 1) or line
         g:rect(m, y + 1, 76, 22, { radius = 6, fill = 15 })
-        g:text(m, y + 1, 76, 22, wann, { font = fit_font(wann, { 15, 13 }, true, 70), align = "center", valign = "middle", color = 0 })
-        local h_used = g:text(m + 86, y, sp - 86, t_end - y, was, { font = F(19), wrap = true, max_lines = 2 })
+        g:text(m, y + 1, 76, 22, when_txt, { font = fit_font(when_txt, { 15, 13 }, true, 70), align = "center", valign = "middle", color = 0 })
+        local h_used = g:text(m + 86, y, col_w - 86, ev_end - y, what_txt, { font = F(19), wrap = true, max_lines = 2 })
         y = y + math.max(24, h_used) + 8
       end
     end
@@ -550,33 +544,33 @@ local function draw_calendar_weather(g)
 
   -- Right / Bottom: Weather
   local x2, yw = m, 450
-  if not hoch then
-    g:line(m + sp + m // 2, y0, m + sp + m // 2, H - 16, { color = 15, line_width = 2 })
-    x2, yw = 2 * m + sp, y0
+  if not portrait then
+    g:line(m + col_w + m // 2, y0, m + col_w + m // 2, H - 16, { color = 15, line_width = 2 })
+    x2, yw = 2 * m + col_w, y0
   end
-  g:text(x2, yw, sp, 22, T("weather_hdr"), { font = F(15, true) })
-  g:rect(x2, yw + 24, sp, 3, { fill = 15 })
+  g:text(x2, yw, col_w, 22, T("weather_hdr"), { font = F(15, true) })
+  g:rect(x2, yw + 24, col_w, 3, { fill = 15 })
 
   local wz = states[weather_entity()] or "cloudy"
   draw_weather_icon(g, wz, x2 + 34, yw + 68, 30, 15)
-  local wt = states["sensor.sticky_wetter"] or "-"
-  local wf = fit_font(wt, { 32, 28, 24, 19 }, true, sp - 82)
-  g:text(x2 + 78, yw + 46, sp - 82, 48, wt, { font = wf, valign = "middle" })
+  local wt = states["sensor.sticky_weather"] or "-"
+  local wf = fit_font(wt, { 32, 28, 24, 19 }, true, col_w - 82)
+  g:text(x2 + 78, yw + 46, col_w - 82, 48, wt, { font = wf, valign = "middle" })
 
   local yy = yw + 114
-  g:text(x2, yy, sp, 22, T("today"), { font = F(19, true) })
+  g:text(x2, yy, col_w, 22, T("today"), { font = F(19, true) })
   yy = yy + 24
-  local h1 = g:text(x2, yy, sp, 72, states["sensor.sticky_wetter_heute"] or "-", { font = F(17), wrap = true, max_lines = 3 })
+  local h1 = g:text(x2, yy, col_w, 72, states["sensor.sticky_weather_today"] or "-", { font = F(17), wrap = true, max_lines = 3 })
   yy = yy + math.max(24, h1) + 12
-  g:text(x2, yy, sp, 22, T("tomorrow"), { font = F(19, true) })
+  g:text(x2, yy, col_w, 22, T("tomorrow"), { font = F(19, true) })
   yy = yy + 24
-  g:text(x2, yy, sp, H - 12 - yy, states["sensor.sticky_wetter_morgen"] or "-", { font = F(17), wrap = true })
+  g:text(x2, yy, col_w, H - 12 - yy, states["sensor.sticky_weather_tomorrow"] or "-", { font = F(17), wrap = true })
 end
 
--- ------------------------------------------------------------------ v50 Visual Rollos View
-local function draw_rollos(g)
-  local m, gap, hoch = 16, 12, H > W
-  local y0, unten = 68, H - 68
+-- ------------------------------------------------------------------ v50 Visual Blinds View
+local function draw_blinds(g)
+  local m, gap, portrait = 16, 12, H > W
+  local y0, bot = 68, H - 68
   local names, ents = {}, {}
   for _, c in ipairs(covers_cfg()) do
     names[#names + 1] = string.upper(c.label or c.entity)
@@ -587,18 +581,18 @@ local function draw_rollos(g)
     g:text(m, y0 + 20, W - 2 * m, 140, T("no_covers"), { font = F(20), wrap = true })
     return
   end
-  local kw = hoch and (W - 2 * m) or ((W - 2 * m - (n - 1) * gap) // n)
-  local kh = hoch and ((unten - gap - y0 - (n - 1) * gap) // n) or (unten - gap - y0)
+  local kw = portrait and (W - 2 * m) or ((W - 2 * m - (n - 1) * gap) // n)
+  local kh = portrait and ((bot - gap - y0 - (n - 1) * gap) // n) or (bot - gap - y0)
 
   for i = 1, n do
-    local kx = hoch and m or (m + (i - 1) * (kw + gap))
-    local ky = hoch and (y0 + (i - 1) * (kh + gap)) or y0
+    local kx = portrait and m or (m + (i - 1) * (kw + gap))
+    local ky = portrait and (y0 + (i - 1) * (kh + gap)) or y0
     g:rect(kx, ky, kw, kh, { radius = 12, color = 15, line_width = 2 })
     g:text(kx + 12, ky + 8, kw - 24, 22, names[i], { font = F(17, true) })
 
     local wx, wy = kx + 12, ky + 34
-    local ww = hoch and 180 or (kw - 24)
-    local wh = hoch and (kh - 46) or (kh - 34 - 106)
+    local ww = portrait and 180 or (kw - 24)
+    local wh = portrait and (kh - 46) or (kh - 34 - 106)
     local p = tonumber(states[ents[i] .. "|current_position"]) or 100
     p = math.max(0, math.min(100, p))
 
@@ -606,19 +600,19 @@ local function draw_rollos(g)
     g:rect(wx, wy, ww, wh, { color = 15, line_width = 2 })
     g:line(wx + ww // 2, wy + 2, wx + ww // 2, wy + wh - 2, { color = 15 })
     g:line(wx + 2, wy + wh // 2, wx + ww - 2, wy + wh // 2, { color = 15 })
-    local zu_h = math.floor(((100 - p) * (wh - 4)) / 100)
-    if zu_h > 0 then
-      g:rect(wx + 2, wy + 2, ww - 4, zu_h, { fill = 15 })
-      for ly = wy + 12, wy + zu_h - 6, 12 do
+    local closed_h = math.floor(((100 - p) * (wh - 4)) / 100)
+    if closed_h > 0 then
+      g:rect(wx + 2, wy + 2, ww - 4, closed_h, { fill = 15 })
+      for ly = wy + 12, wy + closed_h - 6, 12 do
         g:line(wx + 8, ly, wx + ww - 8, ly, { color = 0 })
       end
     end
 
-    local zt = p >= 99 and T("r_is_open") or (p <= 1 and T("r_is_closed") or (p .. " %"))
+    local status_txt = p >= 99 and T("r_is_open") or (p <= 1 and T("r_is_closed") or (p .. " %"))
     local cmds = { { T("r_open"), "cover.open_cover", false }, { T("r_stop"), "cover.stop_cover", true }, { T("r_close"), "cover.close_cover", false } }
-    if hoch then
+    if portrait then
       local ax, aw = wx + ww + 14, kx + kw - 12 - (wx + ww + 14)
-      g:text(ax, wy + 4, aw, 28, zt, { font = F(22, true) })
+      g:text(ax, wy + 4, aw, 28, status_txt, { font = F(22, true) })
       local bw = (aw - 12) // 3
       for j, c in ipairs(cmds) do
         btn(g, ax + (j - 1) * (bw + 6), wy + wh - 52, bw, 48, c[1], function()
@@ -626,7 +620,7 @@ local function draw_rollos(g)
         end, c[3])
       end
     else
-      g:text(kx, wy + wh + 6, kw, 24, zt, { font = F(19, true), align = "center" })
+      g:text(kx, wy + wh + 6, kw, 24, status_txt, { font = F(19, true), align = "center" })
       local bw = (kw - 24 - 12) // 3
       for j, c in ipairs(cmds) do
         btn(g, kx + 12 + (j - 1) * (bw + 6), ky + kh - 58, bw, 46, c[1], function()
@@ -638,8 +632,8 @@ local function draw_rollos(g)
 
   local bw = (W - 2 * m - gap) // 2
   local all_e = table.concat(ents, ",")
-  btn(g, m, unten, bw, 52, T("open_all"), function() C.ha:call("cover.open_cover", { entity_id = all_e }); schedule_poll(2500) end, false)
-  btn(g, m + bw + gap, unten, bw, 52, T("close_all"), function() C.ha:call("cover.close_cover", { entity_id = all_e }); schedule_poll(2500) end, false)
+  btn(g, m, bot, bw, 52, T("open_all"), function() C.ha:call("cover.open_cover", { entity_id = all_e }); schedule_poll(2500) end, false)
+  btn(g, m + bw + gap, bot, bw, 52, T("close_all"), function() C.ha:call("cover.close_cover", { entity_id = all_e }); schedule_poll(2500) end, false)
 end
 
 -- ------------------------------------------------------------------ v50 Bus View
@@ -649,16 +643,16 @@ local function draw_bus_card(g, x, y, w, h, raw, stop_name)
   local head = split(hash and raw:sub(1, hash - 1) or raw, "|")
   local list = hash and raw:sub(hash + 1) or ""
   local line = (head[1] and head[1] ~= "" and head[1] ~= "unknown") and head[1] or "-"
-  local dir, stand = head[2] or "", head[3] or ""
+  local dir, updated = head[2] or "", head[3] or ""
 
   local lw = #line > 3 and 84 or 64
   g:rect(x + 12, y + 12, lw, 38, { radius = 8, fill = 15 })
   g:text(x + 12, y + 12, lw, 38, line, { font = F(24, true), align = "center", valign = "middle", color = 0 })
 
   local rx, rw = x + lw + 22, w - lw - 34
-  local rt = dir ~= "" and ("Richtung " .. dir) or ""
+  local rt = dir ~= "" and ("Direction " .. dir) or ""
   g:text(rx, y + 10, rw, 24, rt, { font = fit_font(rt, { 19, 17, 15 }, true, rw) })
-  g:text(rx, y + 34, rw, 20, "ab " .. stop_name, { font = F(15) })
+  g:text(rx, y + 34, rw, 20, "from " .. stop_name, { font = F(15) })
   g:line(x + 12, y + 60, x + w - 12, y + 60, { color = 15, line_width = 2 })
 
   local now = C.clock:now()
@@ -668,21 +662,21 @@ local function draw_bus_card(g, x, y, w, h, raw, stop_name)
     for _, fz in ipairs(split(list, ";")) do
       if zy + zh > y + h - 24 then break end
       local p = split(fz, "|")
-      local zeit, vs, faellt = p[1] or "", p[2] or "", p[3] == "1"
-      if #zeit >= 5 then
-        local hh, mm = tonumber(zeit:sub(1, 2)), tonumber(zeit:sub(4, 5))
-        local v = tonumber(vs) or 0
+      local dep_time, delay_str, cancelled = p[1] or "", p[2] or "", p[3] == "1"
+      if #dep_time >= 5 then
+        local hh, mm = tonumber(dep_time:sub(1, 2)), tonumber(dep_time:sub(4, 5))
+        local v = tonumber(delay_str) or 0
         local rest = -1
         if jm >= 0 and hh and mm then
           rest = hh * 60 + mm + v - jm
           if rest < -720 then rest = rest + 1440 end
         end
         if jm < 0 or rest >= 0 then
-          g:text(x + 14, zy + 4, 80, 28, zeit, { font = F(22, true) })
-          if faellt then g:line(x + 12, zy + 17, x + 80, zy + 17, { color = 15, line_width = 3 }) end
-          local info = faellt and T("cancelled") or (vs == "" and T("scheduled") or (v > 0 and ("+" .. v .. " min") or (v < 0 and (v .. " min") or T("on_time"))))
-          g:text(x + 94, zy + 8, w - 180, 24, info, { font = F(17, faellt or v > 0) })
-          if rest >= 0 and not faellt then
+          g:text(x + 14, zy + 4, 80, 28, dep_time, { font = F(22, true) })
+          if cancelled then g:line(x + 12, zy + 17, x + 80, zy + 17, { color = 15, line_width = 3 }) end
+          local info = cancelled and T("cancelled") or (delay_str == "" and T("scheduled") or (v > 0 and ("+" .. v .. " min") or (v < 0 and (v .. " min") or T("on_time"))))
+          g:text(x + 94, zy + 8, w - 180, 24, info, { font = F(17, cancelled or v > 0) })
+          if rest >= 0 and not cancelled then
             local rtxt = rest == 0 and T("now") or (rest < 60 and ("in " .. rest .. " min") or string.format("in %d:%02d h", rest // 60, rest % 60))
             g:text(x + w - 104, zy + 8, 90, 24, rtxt, { font = F(17, rest <= 10), align = "right" })
           end
@@ -693,7 +687,7 @@ local function draw_bus_card(g, x, y, w, h, raw, stop_name)
     end
   end
   if n == 0 then g:text(x + 14, y + 80, w - 28, 30, T("no_deps"), { font = F(19) }) end
-  if stand ~= "" then g:text(x + 14, y + h - 22, w - 28, 18, "Stand " .. stand, { font = F(13) }) end
+  if updated ~= "" then g:text(x + 14, y + h - 22, w - 28, 18, "Updated " .. updated, { font = F(13) }) end
 end
 
 -- ------------------------------------------------------------------ v50 Detail View (Light & 24h Graph)
@@ -705,29 +699,29 @@ local function draw_detail(g)
     return
   end
   local f = split(raw, "|")
-  local m, gap, hoch, y0 = 16, 10, H > W, 68
+  local m, gap, portrait, y0 = 16, 10, H > W, 68
 
   if f[1] == "L" then
-    local name, ein = f[2] or "Light", f[3] == "on"
-    local hell, kelvin = tonumber(f[4]) or 0, tonumber(f[5]) or 0
-    local farbe, ct, ziel = f[6] == "1", f[7] == "1", f[8] or detail_target or ""
-    g:text(m, y0, W - 2 * m - (hoch and 0 or 180), 36, name, { font = F(28, true) })
-    if hoch then
-      btn(g, m, y0 + 44, W - 2 * m, 52, ein and (T("on") .. " · Tap = Off") or (T("off") .. " · Tap = On"), function()
-        C.ha:call("script.sticky_licht", { aktion = "toggle", wert = "", ziel = ziel }); schedule_poll(1200)
-      end, ein)
+    local name, is_on = f[2] or "Light", f[3] == "on"
+    local brightness, kelvin = tonumber(f[4]) or 0, tonumber(f[5]) or 0
+    local has_color, ct, target = f[6] == "1", f[7] == "1", f[8] or detail_target or ""
+    g:text(m, y0, W - 2 * m - (portrait and 0 or 180), 36, name, { font = F(28, true) })
+    if portrait then
+      btn(g, m, y0 + 44, W - 2 * m, 52, is_on and (T("on") .. " · Tap = Off") or (T("off") .. " · Tap = On"), function()
+        C.ha:call("script.sticky_light", { action = "toggle", value = "", target = target }); schedule_poll(1200)
+      end, is_on)
     else
-      btn(g, W - m - 160, y0, 160, 48, ein and T("on") or T("off"), function()
-        C.ha:call("script.sticky_licht", { aktion = "toggle", wert = "", ziel = ziel }); schedule_poll(1200)
-      end, ein)
+      btn(g, W - m - 160, y0, 160, 48, is_on and T("on") or T("off"), function()
+        C.ha:call("script.sticky_light", { action = "toggle", value = "", target = target }); schedule_poll(1200)
+      end, is_on)
     end
-    local rH = hoch and (y0 + 124) or (y0 + 76)
-    g:text(m, rH - 22, W - 2 * m, 20, T("brightness") .. (ein and ("  ·  " .. hell .. " %") or ""), { font = F(15, true) })
+    local rH = portrait and (y0 + 124) or (y0 + 76)
+    g:text(m, rH - 22, W - 2 * m, 20, T("brightness") .. (is_on and ("  ·  " .. brightness .. " %") or ""), { font = F(15, true) })
     local hv, hw = { 10, 30, 50, 75, 100 }, (W - 2 * m - 4 * gap) // 5
     for i, v in ipairs(hv) do
       btn(g, m + (i - 1) * (hw + gap), rH, hw, 52, v .. "%", function()
-        C.ha:call("script.sticky_licht", { aktion = "hell", wert = tostring(v), ziel = ziel }); schedule_poll(1200)
-      end, ein and math.abs(hell - v) <= 12)
+        C.ha:call("script.sticky_light", { action = "brightness", value = tostring(v), target = target }); schedule_poll(1200)
+      end, is_on and math.abs(brightness - v) <= 12)
     end
     local rK = rH + 84
     g:text(m, rK - 22, W - 2 * m, 20, T("color_temp") .. (kelvin > 0 and ("  ·  " .. kelvin .. " K") or ""), { font = F(15, true) })
@@ -735,29 +729,29 @@ local function draw_detail(g)
       local kn, kv, kw = { "Warm", "Neutral", "Cold" }, { 2700, 4000, 6000 }, (W - 2 * m - 2 * gap) // 3
       for i = 1, 3 do
         btn(g, m + (i - 1) * (kw + gap), rK, kw, 52, kn[i], function()
-          C.ha:call("script.sticky_licht", { aktion = "kelvin", wert = tostring(kv[i]), ziel = ziel }); schedule_poll(1200)
-        end, ein and math.abs(kelvin - kv[i]) < 650)
+          C.ha:call("script.sticky_light", { action = "kelvin", value = tostring(kv[i]), target = target }); schedule_poll(1200)
+        end, is_on and math.abs(kelvin - kv[i]) < 650)
       end
     end
     local rF = rK + 84
-    if farbe then
+    if has_color then
       g:text(m, rF - 22, W - 2 * m, 20, T("color"), { font = F(15, true) })
-      local fn, sp = { "Rot", "Orange", "Gelb", "Grün", "Blau", "Lila" }, hoch and 3 or 6
-      local fw = (W - 2 * m - (sp - 1) * gap) // sp
+      local fn, cols = { "Red", "Orange", "Yellow", "Green", "Blue", "Purple" }, portrait and 3 or 6
+      local fw = (W - 2 * m - (cols - 1) * gap) // cols
       for i, cn in ipairs(fn) do
-        btn(g, m + ((i - 1) % sp) * (fw + gap), rF + ((i - 1) // sp) * 58, fw, 50, cn, function()
-          C.ha:call("script.sticky_licht", { aktion = "farbe", wert = cn, ziel = ziel }); schedule_poll(1200)
+        btn(g, m + ((i - 1) % cols) * (fw + gap), rF + ((i - 1) // cols) * 58, fw, 50, cn, function()
+          C.ha:call("script.sticky_light", { action = "color", value = cn, target = target }); schedule_poll(1200)
         end, false)
       end
     end
   else
     -- v50-Style 24h Sensor Graph with hatched fill, dashed grid, bold 3px curve & endpoint dot
     local name, unit = f[2] or "Sensor", f[3] or ""
-    local akt, lo_s, hi_s, avg_s = f[4] or "-", f[5] or "-", f[6] or "-", f[7] or "-"
+    local cur_val, lo_s, hi_s, avg_s = f[4] or "-", f[5] or "-", f[6] or "-", f[7] or "-"
     g:text(m, y0, W - 2 * m, 30, name, { font = F(24, true) })
-    g:text(m, y0 + 34, 240, 38, akt .. " " .. unit, { font = F(32, true) })
-    local pills = { "Min " .. lo_s, "Max " .. hi_s, "Ø " .. avg_s }
-    local px, py = hoch and m or (m + 250), hoch and (y0 + 78) or (y0 + 38)
+    g:text(m, y0 + 34, 240, 38, cur_val .. " " .. unit, { font = F(32, true) })
+    local pills = { "Min " .. lo_s, "Max " .. hi_s, "Avg " .. avg_s }
+    local px, py = portrait and m or (m + 250), portrait and (y0 + 78) or (y0 + 38)
     for _, pt in ipairs(pills) do
       local pw = F(17, true):measure(pt) + 22
       g:rect(px, py, pw, 30, { radius = 15, fill = 15 })
@@ -766,7 +760,7 @@ local function draw_detail(g)
     end
     local vals = {}
     for _, v in ipairs(split(f[8] or "", ",")) do local n = tonumber(v); if n then vals[#vals + 1] = n end end
-    local gx, gy = m + 52, hoch and (y0 + 144) or (y0 + 106)
+    local gx, gy = m + 52, portrait and (y0 + 144) or (y0 + 106)
     local gw, gh = W - m - gx, H - 40 - gy
     g:text(m, gy - 20, W - 2 * m, 18, T("last24"), { font = F(15, true) })
     g:rect(gx, gy, gw, gh, { color = 15, line_width = 2 })
@@ -814,7 +808,7 @@ end
 -- ------------------------------------------------------------------ v50 Spotify Player (with real Cover!)
 local function draw_spotify(g)
   header(g, "Spotify", function() C:quit() end, ha_status, function() _G.ha_refresh() end)
-  local raw = states["sensor.sticky_musik"] or ""
+  local raw = states["sensor.sticky_music"] or ""
   local f = split(raw, "|")
   local player = (f[1] and f[1] ~= "" and f[1] ~= "unknown") and f[1] or "Spotify"
   local status = f[2] or ""
@@ -822,9 +816,9 @@ local function draw_spotify(g)
   local artist = f[4] or ""
   local vol    = tonumber(f[5]) or 0
 
-  local m, hoch = 16, H > W
-  local cs = hoch and 380 or 370
-  local cx = hoch and ((W - cs) // 2) or m
+  local m, portrait = 16, H > W
+  local cs = portrait and 380 or 370
+  local cx = portrait and ((W - cs) // 2) or m
   local cy = 68
 
   if cover_layer then
@@ -843,14 +837,14 @@ local function draw_spotify(g)
     local hint = cover_url_loading ~= "" and T("cover_load") or T("no_cover")
     g:text(cx, cy + cs - 46, cs, 28, hint, { font = F(17, true), align = "center", color = 0 })
   end
-  zone(cx, cy, cs, cs, function() C.ha:call("script.sticky_musik", { befehl = "play_pause" }); schedule_poll(1200) end)
+  zone(cx, cy, cs, cs, function() C.ha:call("script.sticky_music", { command = "play_pause" }); schedule_poll(1200) end)
 
-  local lx = hoch and m or (cx + cs + 18)
+  local lx = portrait and m or (cx + cs + 18)
   local lw = W - m - lx
-  local ty = hoch and (cy + cs + 14) or 70
+  local ty = portrait and (cy + cs + 14) or 70
   g:text(lx, ty, lw, 24, player .. (status ~= "" and (" · " .. status) or ""), { font = F(19, true) })
   g:text(lx, ty + 24, lw, 20, T("tap_spkr"), { font = F(15) })
-  zone(lx, ty, lw, 50, function() C.ha:call("script.sticky_musik", { befehl = "player" }); schedule_poll(1500) end)
+  zone(lx, ty, lw, 50, function() C.ha:call("script.sticky_music", { command = "player" }); schedule_poll(1500) end)
 
   local tf = fit_font(title, { 28, 24, 19, 17 }, true, lw)
   g:text(lx, ty + 54, lw, 76, title, { font = tf, wrap = true, max_lines = 3 })
@@ -864,11 +858,11 @@ local function draw_spotify(g)
   if fw > 8 then g:rect(lx + 80, vy + 4, fw, 12, { radius = 6, fill = 15 }) end
 
   local cmds = {
-    { "prev", "zurueck", false },
+    { "prev", "previous", false },
     { "play", "play_pause", true },
-    { "next", "weiter", false },
-    { "vol-", "leiser", false },
-    { "vol+", "lauter", false },
+    { "next", "next", false },
+    { "vol-", "volume_down", false },
+    { "vol+", "volume_up", false },
   }
   local bw = (lw - 4 * 8) // 5
   for i, c in ipairs(cmds) do
@@ -881,7 +875,7 @@ local function draw_spotify(g)
       g:rect(cx - 12, cy - 9, 3, 18, { fill = fg })
       g:polygon({ cx - 8, cy, cx + 6, cy - 9, cx + 6, cy + 9 }, { fill = fg })
     elseif c[1] == "play" then
-      if status == "spielt" or status == "playing" then
+      if status == "playing" then
         g:rect(cx - 9, cy - 10, 6, 20, { fill = fg })
         g:rect(cx + 3, cy - 10, 6, 20, { fill = fg })
       else
@@ -897,7 +891,7 @@ local function draw_spotify(g)
       g:rect(cx - 2, cy - 9, 4, 18, { fill = fg })
     end
     zone(bx, by, bw, 56, function()
-      C.ha:call("script.sticky_musik", { befehl = c[2] }); schedule_poll(1200)
+      C.ha:call("script.sticky_music", { command = c[2] }); schedule_poll(1200)
     end)
   end
 end
@@ -917,9 +911,9 @@ local function draw_ha(g)
   end)
 
   if p.id == "bus" then
-    local m, hoch = 16, H > W
-    local bkw = hoch and (W - 2 * m) or ((W - 3 * m) // 2)
-    local bkh = hoch and ((H - 68 - 2 * m) // 2) or (H - 68 - m)
+    local m, portrait = 16, H > W
+    local bkw = portrait and (W - 2 * m) or ((W - 3 * m) // 2)
+    local bkh = portrait and ((H - 68 - 2 * m) // 2) or (H - 68 - m)
     local st = stops_cfg()
     if #st == 0 then
       g:text(m, 90, W - 2 * m, 140, T("no_stops"), { font = F(20), wrap = true })
@@ -927,16 +921,16 @@ local function draw_ha(g)
     end
     if #st == 1 then bkw, bkh = W - 2 * m, H - 68 - m end
     for i, c in ipairs(st) do
-      local bx = (hoch or i == 1) and m or (2 * m + bkw)
-      local by = (hoch and i == 2) and (68 + bkh + m) or 68
+      local bx = (portrait or i == 1) and m or (2 * m + bkw)
+      local by = (portrait and i == 2) and (68 + bkh + m) or 68
       draw_bus_card(g, bx, by, bkw, bkh, states[c.entity] or "", c.label or "")
     end
     return
-  elseif p.id == "kalender" then
+  elseif p.id == "calendar" then
     draw_calendar_weather(g)
     return
-  elseif p.id == "rollos" then
-    draw_rollos(g)
+  elseif p.id == "blinds" then
+    draw_blinds(g)
     return
   end
 
@@ -1051,7 +1045,6 @@ local function scan_gallery()
       end
     end
   end
-  scan_dir("/bilder")
   scan_dir("/photos")
   scan_dir("/images")
   scan_dir("/gallery")
@@ -1082,8 +1075,8 @@ local function load_gallery_async(tries)
       collectgarbage("collect")
       if C.budget and C.budget.extend then C.budget:extend(15000) end
       local lyr, why = C.sd:image(path, W, H, { fill = gal_fill() })
-      if not lyr and type(why) == "string" and why:find("Speicher") then
-        -- Speicher freiräumen (Spotify-Cover) und einmal neu versuchen
+      if not lyr and type(why) == "string" and why:lower():find("memory") then
+        -- Free memory (Spotify cover) and retry once
         if cover_layer then cover_layer:release(); cover_layer = nil; cover_url_loaded = "" end
         collectgarbage("collect")
         lyr, why = C.sd:image(path, W, H, { fill = gal_fill() })
@@ -1111,7 +1104,7 @@ local function gal_step(delta)
   C:after(150, function() load_gallery_async(0) end)
 end
 
--- Bilderrahmen: standardmäßig Display füllen; langer Druck in der Mitte schaltet um
+-- Photo frame: fill display by default; long press in the center toggles
 function gal_fill() return C.storage:read("gal_fill") ~= "0" end
 
 local function draw_gallery(g)

@@ -6,10 +6,6 @@
 It is built with [ESPHome](https://esphome.io) and adds a small **Lua 5.4 app runtime**, so apps can be added or updated from
 the SD card without reflashing.
 
-The interface is English by default; German can be selected on the device.
-
-*Deutsch: siehe [unten](#deutsch).*
-
 ## Features
 
 - **Clock home screen** – classic, minimal or analog, optional logo, night mode. A note or the to-do list can be pinned next to the clock.
@@ -18,11 +14,11 @@ The interface is English by default; German can be selected on the device.
   and, optionally, remotely through your Home Assistant URL with a long-lived access token (stored on the device only).
 - **SD card** – EPUB and TXT reader (hyphenation, justification, footnotes, bookmarks, go to %), image viewer and photo frame
   (fit or fill), bookshelf with covers, file manager (rename, move, copy, multi-select).
-- **Files via Wi-Fi** – browser file manager at `http://inkotope.local/dateien`: upload, download, view, rename, move, copy,
-  automatic photo resizing, and a to-do list editor. English and German.
-- **Input** – on-screen keyboard (QWERTZ/QWERTY, DE/EN) and Bluetooth LE keyboards (German or US layout, AltGr, key repeat).
-- **Apps included** – Notes & to-dos, calculator, *10 000* dice game (shake the Sticky to roll), Wi-Fi setup, Teletext viewer.
-- **More** – automatic rotation (accelerometer), timer and Pomodoro, quick-settings bar (Wi-Fi, Bluetooth), battery level.
+- **Files via Wi-Fi** – browser file manager at `http://inkotope.local/files`: upload, download, view, rename, move, copy,
+  automatic photo resizing, and a to-do list editor.
+- **Input** – on-screen keyboard (English QWERTY) and Bluetooth LE keyboards (US layout, key repeat).
+- **Apps included** – Notes & to-dos, calculator, *10,000* dice game (shake the Sticky to roll), Wi-Fi setup, Teletext viewer.
+- **More** – improved automatic rotation (accelerometer with smoothing, tilt/angle hysteresis, shake suppression, and full e-ink refresh on rotate), timer and Pomodoro, quick-settings bar (Wi-Fi, Bluetooth), battery level.
 
 ## Screenshots
 
@@ -69,8 +65,8 @@ from `main` on GitHub Pages and creates a release with the firmware files for ev
 ## First start
 
 1. The Sticky opens the Wi-Fi access point **Inkotope-Setup**. Connect to it and choose your Wi-Fi network.
-2. Follow the setup on the device screen (language, optional Home Assistant).
-3. Copy books, pictures and apps to the SD card – or use `http://inkotope.local/dateien` in your browser.
+2. Follow the setup on the device screen (optional Home Assistant).
+3. Copy books, pictures and apps to the SD card – or use `http://inkotope.local/files` in your browser.
 
 ### Home Assistant dashboard
 
@@ -79,9 +75,11 @@ Special pages:
 
 | Page id | Keys | Shows |
 |---|---|---|
-| `rollos` | `covers`: up to 3 `{ "entity", "label" }` | blinds with open / stop / close |
-| `kalender` | `weather_entity` | calendar and weather |
+| `blinds` | `covers`: up to 3 `{ "entity", "label" }` | blinds with open / stop / close |
+| `calendar` | `weather_entity` | calendar and weather |
 | `bus` | `stops`: up to 2 `{ "entity", "label" }`, `refresh_service` | departures |
+
+Music playback integration uses `sensor.sticky_music` and `script.sticky_music` (parameter `command`: `previous`, `play_pause`, `next`, `volume_down`, `volume_up`, `player`).
 
 Your personal `dashboard.json` is listed in `.gitignore` and never belongs in the repository.
 
@@ -107,26 +105,3 @@ same network can reach them. Use Inkotope in a trusted network, or add passwords
 
 Inkotope is released under the [MIT License](LICENSE). Third-party components and their licenses are listed in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-
----
-
-## Deutsch
-
-**Inkotope** ist eine offene Firmware für das **Seeed Studio reTerminal Sticky**. Sie basiert auf ESPHome und bringt eine
-kleine **Lua-5.4-App-Plattform** mit: Apps lassen sich über die SD-Karte ergänzen, ohne neu zu flashen.
-
-Funktionen: Uhr als Startseite (mit angehefteter Notiz oder To-Do-Liste), Home-Assistant-Dashboard über
-`/dashboard.json`, EPUB-Reader, Bildbetrachter und Bilderrahmen, Dateiverwaltung im Browser unter
-`http://inkotope.local/dateien`, Bildschirmtastatur und Bluetooth-Tastatur, Notizen & To-Dos, Taschenrechner,
-Würfelspiel *10 000* (Würfeln durch Schütteln), automatische Drehung, Timer und Pomodoro.
-
-Installation im Browser: [atomlabor.github.io/inkotope](https://atomlabor.github.io/inkotope/) in Chrome oder Edge öffnen,
-Sticky per USB-C anschließen, *Install* klicken. Firmware-Dateien gibt es auch unter
-[Releases](https://github.com/atomlabor/inkotope/releases).
-
-Einrichtung: Mit dem WLAN **Inkotope-Setup** verbinden, Heimnetz wählen, dann der Einrichtung auf dem Display folgen.
-Die Sprache lässt sich auf dem Gerät auf Deutsch umstellen.
-
-**Bilder:** siehe [Screenshots](#screenshots).
-
-Hinweis: Auf Geräten mit dem neueren Display-Controller **SSD2677** ist Inkotope noch nicht getestet.

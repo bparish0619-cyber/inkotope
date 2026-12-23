@@ -1,5 +1,5 @@
--- 10 000 (Zehntausend) – das Würfelspiel, Ausgabe für die reTerminal Sticky
--- Fünf Würfel, du gegen den Computer oder 2 bis 5 Spieler an einem Gerät.
+-- 10,000 – the dice game, edition for the reTerminal Sticky
+-- Five dice: you vs. the computer, or 2 to 5 players on one device.
 -- atomlabor.de
 
 local C            -- ctx
@@ -16,12 +16,12 @@ local seed_angles = {}
 
 local GOAL = 10000
 
--- ------------------------------------------------------------------ Hilfen
+-- ------------------------------------------------------------------ Helpers
 local function F(px, bold) return C.fonts:size(px, { bold = bold }) end
 local function fmt(n)
   local s = tostring(math.floor(n))
-  local out = s:reverse():gsub("(%d%d%d)", "%1."):reverse()
-  if out:sub(1, 1) == "." then out = out:sub(2) end
+  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  if out:sub(1, 1) == "," then out = out:sub(2) end
   return out
 end
 
@@ -36,7 +36,7 @@ end
 
 local function game() return C.state.game end
 
--- ------------------------------------------------------------------ Wertung
+-- ------------------------------------------------------------------ Scoring
 local function counts(v)
   local c = { 0, 0, 0, 0, 0, 0 }
   for _, x in ipairs(v) do c[x] = c[x] + 1 end
@@ -51,8 +51,8 @@ local function is_straight(v)
   return low or high
 end
 
--- Punkte einer Auswahl aus einem Wurf; nil, wenn ein Würfel nicht zählt.
--- Zweiter Wert: "straight", "set" oder nil
+-- Score of a selection from a roll; nil if any die does not score.
+-- Second return value: "straight", "set", or nil
 local function score(v)
   if #v == 0 then return 0 end
   if is_straight(v) then return 1000, "straight" end
@@ -70,7 +70,7 @@ local function score(v)
   return pts + c[1] * 100 + c[5] * 50, kind
 end
 
--- alle gültigen Auswahlen eines Wurfs: { {mask = {bool…}, pts, kind, n} }
+-- all valid selections from a roll: { {mask = {bool…}, pts, kind, n} }
 local function options(throw)
   local res = {}
   local n = #throw
@@ -86,7 +86,7 @@ local function options(throw)
   return res
 end
 
--- ------------------------------------------------------------------ Spielablauf
+-- ------------------------------------------------------------------ Game flow
 local next_player, start_turn, after_throw
 
 local function cur() local g = game(); return g.players[g.cur] end
@@ -104,7 +104,7 @@ local function sel_values()
   return v
 end
 
--- Bewertung der aktuellen Auswahl
+-- Evaluate the current selection
 local function sel_info()
   local g = game()
   local v = sel_values()
@@ -130,10 +130,10 @@ local function new_game()
   local s = settings()
   local players = {}
   if s.mode == 1 then
-    players[1] = { name = "Du", total = 0, on = false, cpu = false }
+    players[1] = { name = "You", total = 0, on = false, cpu = false }
     players[2] = { name = "Computer", total = 0, on = false, cpu = true }
   else
-    for i = 1, s.mode do players[i] = { name = "Spieler " .. i, total = 0, on = false, cpu = false } end
+    for i = 1, s.mode do players[i] = { name = "Player " .. i, total = 0, on = false, cpu = false } end
   end
   C.state.game = {
     players = players, cur = 1, turn = 0, kept = {}, dice_n = 5, throw = nil, sel = {},
@@ -237,14 +237,14 @@ function after_throw()
   g.hot = false
   local opts = options(g.throw)
   if #opts == 0 then
-    farkle("Fehlwurf!", fmt(g.turn) .. " Punkte sind weg")
+    farkle("Farkle!", fmt(g.turn) .. " points lost")
     return
   end
   local room = GOAL - cur().total - g.turn
   local fits = false
   for _, o in ipairs(opts) do if o.pts <= room then fits = true end end
   if not fits then
-    farkle("Überworfen!", "Jeder Treffer führt über 10.000")
+    farkle("Bust!", "Every scoring combo goes over 10,000")
     return
   end
   if cur().cpu then schedule_cpu(1000) end
@@ -269,7 +269,7 @@ local function bank()
     C:invalidate("full")
     return
   end
-  g.msg = { title = "+" .. fmt(won), sub = (p.name == "Du" and "Du hast jetzt " or (p.name .. " hat jetzt ")) .. fmt(p.total) }
+  g.msg = { title = "+" .. fmt(won), sub = (p.name == "You" and "You now have " or (p.name .. " now has ")) .. fmt(p.total) }
   g.phase = "written"
   C:save_state()
   C:invalidate()
@@ -308,9 +308,9 @@ local function toggle_die(i)
   g.sel[i] = not g.sel[i]
   local info = sel_info()
   if info.state == "invalid" then
-    set_hint("Diese Auswahl zählt nicht", 1800)
+    set_hint("This selection doesn't score", 1800)
   elseif info.state == "over" then
-    set_hint("Das wäre über 10.000", 1800)
+    set_hint("That would go over 10,000", 1800)
   else
     if hint_id then C:cancel(hint_id); hint_id = nil end
     hint = nil
@@ -360,7 +360,7 @@ function _G.cpu_step()
   end
 end
 
--- ------------------------------------------------------------------ Zeichnen: Grundformen
+-- ------------------------------------------------------------------ Drawing: shapes
 local function zone(x, y, w, h, act, focusable)
   zones[#zones + 1] = { x = x, y = y, w = w, h = h, act = act, focusable = focusable ~= false }
 end
@@ -425,15 +425,15 @@ local function die(g, cx, cy, s, v, ang, inv, shadow)
 end
 
 local function cup(g, cx, cy, s, mode)
-  -- Würfelbecher: Trapez mit Rillen; mode: "stand" | "shake" | "slam"
+  -- Dice cup: ridged trapezoid; mode: "stand" | "shake" | "slam"
   local w1, w2, h = s * 0.62, s * 0.9, s
   local ang = (mode == "shake") and -16 or 0
   local function rot(x, y)
     local a = math.rad(ang)
     return cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)
   end
-  -- Punkte: schmale Seite (w1) bei "top", weite Seite (w2) bei "bot".
-  -- Stehend/schüttelnd: Öffnung (weit) oben. Beim Aufknallen: umgedreht, Öffnung unten auf dem Tisch.
+  -- Points: narrow end (w1) at "top", wide end (w2) at "bot".
+  -- Standing/shaking: opening (wide) on top. Slamming: flipped, opening down on the table.
   local top, bot = h / 2, -h / 2
   if mode == "slam" then top, bot = -h / 2, h / 2 end
   local pts = {}
@@ -470,8 +470,8 @@ local function card(g, x, y, w, h)
   g:rect(x, y, w, h, { radius = 18, fill = 0, color = 15, line_width = 4 })
 end
 
--- ------------------------------------------------------------------ Menü
-local MODES = { { 1, "Du vs. CPU" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" } }
+-- ------------------------------------------------------------------ Menu
+local MODES = { { 1, "You vs. CPU" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" } }
 
 local function switch(g, x, y, w, label, note, on, act)
   local h = 58
@@ -489,11 +489,11 @@ local function draw_title(g, x, y, w, h)
   local big = F(88, true)
   local th = big.height
   local ds = LAND and math.min(64, w / 6) or 50
-  -- Block: Zahl, Untertitel, Würfel – zusammen mittig
+  -- Block: number, subtitle, dice – centered together
   local block = th + 30 + 24 + ds
   local top = y + math.max(10, (h - 30 - block) / 2)
-  g:text(x, top, w, th, "10.000", { font = big, align = "center", color = 0 })
-  g:text(x, top + th, w, 30, "DAS WÜRFELSPIEL", { font = F(19, true), align = "center", color = 0 })
+  g:text(x, top, w, th, "10,000", { font = big, align = "center", color = 0 })
+  g:text(x, top + th, w, 30, "THE DICE GAME", { font = F(19, true), align = "center", color = 0 })
   local by = top + th + 30 + 24 + ds / 2
   die(g, x + w / 2 - ds * 1.6, by, ds, 1, -14, false, false)
   die(g, x + w / 2, by + 6, ds, 5, 9, false, false)
@@ -511,7 +511,7 @@ local function draw_menu(g)
     draw_title(g, 0, 0, W, 300)
     px, py, pw = 26, 320, W - 52
   end
-  g:text(px, py, pw, 28, "SPIELER", { font = F(15, true) })
+  g:text(px, py, pw, 28, "PLAYERS", { font = F(15, true) })
   py = py + 26
   local segw = math.floor((pw - 8 * 4) / 6)
   local x = px
@@ -524,14 +524,14 @@ local function draw_menu(g)
     x = x + w + 8
   end
   py = py + 60
-  local desc = s.mode == 1 and "Du gegen den Computer" or (s.mode .. " Spieler an einem Gerät")
+  local desc = s.mode == 1 and "You against the computer" or (s.mode .. " players on one device")
   g:text(px, py, pw, 24, desc, { font = F(17) })
   py = py + 34
-  py = py + switch(g, px, py, pw, "Pasch beweisen", "Nach einem Pasch weiterwürfeln", s.prove,
+  py = py + switch(g, px, py, pw, "Prove triples", "Roll again after three or more of a kind", s.prove,
     function() s.prove = not s.prove; C:invalidate() end) + 4
-  py = py + switch(g, px, py, pw, "Einstieg mit 350", "Erstes Schreiben braucht 350", s.entry,
+  py = py + switch(g, px, py, pw, "350 to enter", "First bank needs at least 350", s.entry,
     function() s.entry = not s.entry; C:invalidate() end) + 4
-  py = py + switch(g, px, py, pw, "Würfel übernehmen", "Auf den Rest des Vorgängers bauen", s.takeover,
+  py = py + switch(g, px, py, pw, "Carry over dice", "Build on the previous player's leftover dice", s.takeover,
     function() s.takeover = not s.takeover; C:invalidate() end) + 10
   local g0 = game()
   local resume = g0 and g0.phase ~= "win"
@@ -539,41 +539,41 @@ local function draw_menu(g)
   local by = LAND and (H - bh - 20) or (H - bh - 30)
   if resume then
     local w3 = math.floor((pw - 20) / 3)
-    button(g, px, by, w3 + 30, bh, "Weiter", "primary", true, function() view = "game"; focus = 1; if cur().cpu then schedule_cpu(900) end; C:invalidate("full") end)
-    button(g, px + w3 + 40, by, w3 - 5, bh, "Neu", nil, true, new_game)
-    button(g, px + 2 * w3 + 45, by, w3 - 25, bh, "Regeln", nil, true, function() view = "rules"; rules_page = 1; focus = 1; C:invalidate() end, 19)
+    button(g, px, by, w3 + 30, bh, "Resume", "primary", true, function() view = "game"; focus = 1; if cur().cpu then schedule_cpu(900) end; C:invalidate("full") end)
+    button(g, px + w3 + 40, by, w3 - 5, bh, "New", nil, true, new_game)
+    button(g, px + 2 * w3 + 45, by, w3 - 25, bh, "Rules", nil, true, function() view = "rules"; rules_page = 1; focus = 1; C:invalidate() end, 19)
   else
     local w2 = math.floor((pw - 12) * 0.62)
-    button(g, px, by, w2, bh, "Neues Spiel", "primary", true, new_game)
-    button(g, px + w2 + 12, by, pw - w2 - 12, bh, "Regeln", nil, true, function() view = "rules"; rules_page = 1; focus = 1; C:invalidate() end)
+    button(g, px, by, w2, bh, "New Game", "primary", true, new_game)
+    button(g, px + w2 + 12, by, pw - w2 - 12, bh, "Rules", nil, true, function() view = "rules"; rules_page = 1; focus = 1; C:invalidate() end)
   end
 end
 
--- ------------------------------------------------------------------ Regeln
+-- ------------------------------------------------------------------ Rules
 local RULES = {
-  "# Ziel",
-  "Erreiche genau 10.000 Punkte. Wer zuerst dort ist, gewinnt.",
-  "# Dein Zug",
-  "Tippe auf den Becher oder schüttle die Sticky: Der Becher knallt auf den Tisch, die Würfel liegen bereit. Auch Weiterwürfeln geht durch Schütteln.",
-  "Leg mindestens einen Würfel, der Punkte bringt, zur Seite. Dann entscheide: mit dem Rest weiterwürfeln oder Punkte schreiben und den Zug beenden.",
-  "Jeder Wurf muss Punkte bringen. Sonst ist es ein Fehlwurf und alle Punkte des Zugs sind weg.",
-  "# Punkte",
-  "Eine 1 = 100. Eine 5 = 50.",
-  "Drei Gleiche (Pasch) = Augenzahl × 100, drei Einsen = 1000.",
-  "Jeder weitere gleiche Würfel verdoppelt: vier Fünfen = 1000, fünf Einsen = 4000.",
-  "Straße 1-2-3-4-5 oder 2-3-4-5-6 = 1000.",
-  "Pasch und Straße zählen nur, wenn sie in einem Wurf fallen.",
-  "# Sonderfälle",
-  "Alle fünf gewertet: Alle fünf kommen zurück in den Becher, deine Punkte bleiben. Du musst noch einmal würfeln und punkten, bevor du schreiben darfst.",
-  "Eine Straße muss bestätigt werden: alle fünf noch einmal würfeln und dabei punkten.",
-  "Überworfen: Bringt dich ein Wurf nur noch über 10.000, ist der Zug verloren.",
-  "# Optionen im Menü",
-  "Pasch beweisen: Nach einem Pasch musst du noch einmal würfeln, bevor du schreiben darfst.",
-  "Einstieg mit 350: Dein erstes Schreiben muss mindestens 350 Punkte bringen.",
-  "Würfel übernehmen: Schreibt ein Spieler, darf der nächste auf den übrigen Würfeln und seinen Punkten aufbauen oder mit fünf Würfeln neu anfangen. Wer übernimmt, muss mindestens einmal würfeln.",
-  "# Bedienung",
-  "Tippen oder Hoch/Runter und OK. OK lange drücken = zurück.",
-  "Vom oberen Rand nach unten wischen: Leiste mit „App beenden“, Startseite und Auffrischen.",
+  "# Goal",
+  "Reach exactly 10,000 points. First to get there wins.",
+  "# Your Turn",
+  "Tap the cup or shake the Sticky: the cup slams down and the dice land. You can also shake to roll again.",
+  "Set aside at least one scoring die. Then decide: roll the remaining dice or bank your points and end your turn.",
+  "Every roll must score. Otherwise it is a farkle and all points from the turn are lost.",
+  "# Scoring",
+  "A single 1 = 100. A single 5 = 50.",
+  "Three of a kind = face value × 100, three 1s = 1,000.",
+  "Each extra matching die doubles it: four 5s = 1,000, five 1s = 4,000.",
+  "Straight 1-2-3-4-5 or 2-3-4-5-6 = 1,000.",
+  "Sets and straights only count when rolled in a single throw.",
+  "# Special Cases",
+  "Hot dice (all five scored): all five go back in the cup and you keep your points. You must roll again and score before banking.",
+  "A straight must be confirmed: roll all five again and score.",
+  "Bust: if every scoring option pushes you over 10,000, the turn is lost.",
+  "# Menu Options",
+  "Prove triples: after three or more of a kind, you must roll again before banking.",
+  "350 to enter: your first bank must be at least 350 points.",
+  "Carry over dice: after a player banks, the next player may build on the remaining dice and points or start fresh with five dice. If you carry over, you must roll at least once.",
+  "# Controls",
+  "Tap, or use Up/Down and OK. Long-press OK to go back.",
+  "Swipe down from the top edge for the menu bar (Exit app, Home, Refresh).",
 }
 
 local function rules_layout(w, h)
@@ -618,7 +618,7 @@ local function draw_rules(g)
   local m = 28
   local pages, fb, ft = rules_layout(W - 2 * m, H - 56 - 90)
   rules_page = math.max(1, math.min(rules_page, #pages))
-  header(g, "So wird gespielt", rules_page .. " / " .. #pages)
+  header(g, "How to play", rules_page .. " / " .. #pages)
   local y = 56 + 18
   for _, it in ipairs(pages[rules_page]) do
     if it.head then
@@ -633,15 +633,15 @@ local function draw_rules(g)
     end
   end
   local bw = 170
-  button(g, m, H - 70, bw, 52, "Zurück", nil, rules_page > 1, rules_page > 1 and function() rules_page = rules_page - 1; C:invalidate() end or nil)
+  button(g, m, H - 70, bw, 52, "Back", nil, rules_page > 1, rules_page > 1 and function() rules_page = rules_page - 1; C:invalidate() end or nil)
   if rules_page < #pages then
-    button(g, W - m - bw, H - 70, bw, 52, "Weiter", "primary", true, function() rules_page = rules_page + 1; C:invalidate() end)
+    button(g, W - m - bw, H - 70, bw, 52, "Next", "primary", true, function() rules_page = rules_page + 1; C:invalidate() end)
   else
-    button(g, W - m - bw, H - 70, bw, 52, "Fertig", "primary", true, function() view = "menu"; focus = 1; C:invalidate() end)
+    button(g, W - m - bw, H - 70, bw, 52, "Done", "primary", true, function() view = "menu"; focus = 1; C:invalidate() end)
   end
 end
 
--- ------------------------------------------------------------------ Spielfeld
+-- ------------------------------------------------------------------ Game board
 local function draw_players(g, x, y, w, h, cols)
   local gm = game()
   local n = #gm.players
@@ -661,14 +661,14 @@ local function draw_players(g, x, y, w, h, cols)
       g:text(rx + 14, ry + 8, cw - 28, nf.height, p.name, { font = nf, color = fg })
       local sf = F(28, true)
       g:text(rx + 14, ry + rh - sf.height - 12, cw - 28, sf.height, fmt(p.total), { font = sf, color = fg, align = "right" })
-      if out then g:text(rx + 14, ry + rh - 32, cw - 100, 22, "noch nicht drin", { font = F(15), color = fg }) end
+      if out then g:text(rx + 14, ry + rh - 32, cw - 100, 22, "not on board", { font = F(15), color = fg }) end
     else
       local sf = F(24, true)
       local sw = sf:measure(fmt(p.total))
-      g:text(rx + 14, ry, cw - 40 - sw, rh - 6, p.name .. (out and "  · draußen" or ""), { font = F(19, true), color = fg, valign = "middle" })
+      g:text(rx + 14, ry, cw - 40 - sw, rh - 6, p.name .. (out and "  · out" or ""), { font = F(19, true), color = fg, valign = "middle" })
       g:text(rx + 14, ry, cw - 28, rh - 6, fmt(p.total), { font = sf, color = fg, align = "right", valign = "middle" })
     end
-    -- Fortschritt zu 10.000
+    -- Progress toward 10,000
     local bw = cw - 28
     local fill = math.floor(bw * math.min(1, p.total / GOAL))
     g:rect(rx + 14, ry + rh - 10, bw, 6, { radius = 3, color = fg, line_width = 1 })
@@ -691,11 +691,11 @@ end
 local function draw_table(g, x, y, w, h)
   local gm = game()
   local p = gm.players[gm.cur]
-  -- beiseitegelegte Würfel
+  -- set-aside dice
   local ks = 40
   local ky = y + 6
   if #gm.kept > 0 or gm.took_over then
-    g:text(x, ky, 200, 20, gm.took_over and "ÜBERNOMMEN" or "ZUR SEITE GELEGT", { font = F(15, true) })
+    g:text(x, ky, 200, 20, gm.took_over and "CARRIED OVER" or "SET ASIDE", { font = F(15, true) })
     local kx = x
     for i, v in ipairs(gm.kept) do
       die(g, kx + ks / 2 + (i - 1) * (ks + 8), ky + 26 + ks / 2, ks, v, 0, true, false)
@@ -713,7 +713,7 @@ local function draw_table(g, x, y, w, h)
     else
       cup(g, cx, cy, 150, "stand")
       if gm.phase == "cup" then
-        local label = p.cpu and "Der Computer würfelt …" or (gm.dice_n .. " Würfel im Becher · antippen oder schütteln")
+        local label = p.cpu and "Computer is rolling …" or (gm.dice_n .. (gm.dice_n == 1 and " die" or " dice") .. " in cup · tap or shake")
         g:text(x, cy + 92, w, 26, label, { font = F(19, true), align = "center" })
         if not p.cpu then zone(x, ay, w, ah + 40, roll) end
       end
@@ -736,15 +736,15 @@ local function draw_table(g, x, y, w, h)
     local cw, ch = math.min(w - 20, 470), 200
     local ox, oy = x + (w - cw) / 2, ay + (ah - ch) / 2
     card(g, ox, oy, cw, ch)
-    g:text(ox + 20, oy + 16, cw - 40, 30, (gm.offer.from == "Du" and "Du hast geschrieben" or (gm.offer.from .. " hat geschrieben")), { font = F(19), align = "center" })
-    g:text(ox + 20, oy + 46, cw - 40, 40, fmt(gm.offer.pts) .. " Punkte · " .. gm.offer.n .. (gm.offer.n == 1 and " Würfel" or " Würfel"),
+    g:text(ox + 20, oy + 16, cw - 40, 30, (gm.offer.from == "You" and "You banked" or (gm.offer.from .. " banked")), { font = F(19), align = "center" })
+    g:text(ox + 20, oy + 46, cw - 40, 40, fmt(gm.offer.pts) .. " points · " .. gm.offer.n .. (gm.offer.n == 1 and " die" or " dice"),
       { font = F(28, true), align = "center" })
     if not p.cpu then
       local bw = (cw - 60) / 2
-      button(g, ox + 20, oy + ch - 76, bw, 56, "Übernehmen", "primary", true, function() accept_offer(true) end, 19)
-      button(g, ox + 40 + bw, oy + ch - 76, bw, 56, "Neu mit 5", nil, true, function() accept_offer(false) end, 19)
+      button(g, ox + 20, oy + ch - 76, bw, 56, "Carry over", "primary", true, function() accept_offer(true) end, 19)
+      button(g, ox + 40 + bw, oy + ch - 76, bw, 56, "Fresh 5", nil, true, function() accept_offer(false) end, 19)
     else
-      g:text(ox + 20, oy + ch - 60, cw - 40, 30, "Der Computer überlegt …", { font = F(19), align = "center" })
+      g:text(ox + 20, oy + ch - 60, cw - 40, 30, "Computer is thinking …", { font = F(19), align = "center" })
     end
   elseif gm.phase == "farkle" and gm.msg then
     local cw, ch = math.min(w - 20, 440), 150
@@ -755,7 +755,7 @@ local function draw_table(g, x, y, w, h)
   elseif gm.phase == "written" and gm.msg then
     local cw, ch = math.min(w - 20, 440), 170
     local ox, oy = x + (w - cw) / 2, ay + (ah - ch) / 2
-    -- Strahlenkarte (nur im Tischbereich)
+    -- Sunburst card (clipped to table area)
     g:clip(x, ay - 10, w, ah + 10)
     for k = 0, 11 do
       local a1, a2 = math.rad(k * 30), math.rad(k * 30 + 12)
@@ -765,18 +765,18 @@ local function draw_table(g, x, y, w, h)
     end
     g:unclip()
     card(g, ox, oy, cw, ch)
-    g:text(ox, oy + 12, cw, 26, "GESCHRIEBEN", { font = F(19, true), align = "center" })
+    g:text(ox, oy + 12, cw, 26, "BANKED", { font = F(19, true), align = "center" })
     g:text(ox, oy + 40, cw, 70, gm.msg.title, { font = F(56, true), align = "center" })
     g:text(ox + 16, oy + 116, cw - 32, 40, gm.msg.sub, { font = F(19), align = "center" })
   end
 
-  -- untere Leiste: Runde + Knöpfe
+  -- bottom bar: turn score + buttons
   local by = y + h - 76
   g:line(x, by - 12, x + w, by - 12, { color = 15, line_width = 2 })
   local info = (gm.phase == "pick") and sel_info() or nil
   local bw = LAND and 170 or 150
   local tvw = (gm.phase == "pick" and not p.cpu) and (w - 2 * bw - 12 - 14) or w
-  g:text(x, by - 4, 200, 20, "RUNDE", { font = F(15, true) })
+  g:text(x, by - 4, 200, 20, "TURN", { font = F(15, true) })
   local tv = fmt(gm.turn)
   if info and info.pts > 0 and (info.state == "ok") then tv = tv .. " +" .. fmt(info.pts) end
   local tf = F(32, true)
@@ -785,18 +785,18 @@ local function draw_table(g, x, y, w, h)
   local status
   if hint then status = hint
   elseif gm.phase == "pick" and not p.cpu then
-    if info.state == "none" then status = "Tippe die Würfel an, die du behältst"
-    elseif info.state == "invalid" then status = "Diese Auswahl zählt nicht"
-    elseif info.state == "over" then status = "Das wäre über 10.000"
-    elseif info.entry_missing then status = "Zum Einstieg brauchst du 350"
-    elseif info.hot then status = "Alle fünf gewertet: noch einmal würfeln"
-    elseif info.kind == "straight" then status = "Straße! Jetzt bestätigen: würfeln"
-    elseif info.must_roll then status = "Pasch beweisen: weiterwürfeln"
+    if info.state == "none" then status = "Tap the dice you want to keep"
+    elseif info.state == "invalid" then status = "This selection doesn't score"
+    elseif info.state == "over" then status = "That would go over 10,000"
+    elseif info.entry_missing then status = "Need 350 to get on the board"
+    elseif info.hot then status = "Hot dice! Roll all five again"
+    elseif info.kind == "straight" then status = "Straight! Roll again to confirm"
+    elseif info.must_roll then status = "Prove the set: roll again"
     end
-  elseif gm.phase == "pick" and p.cpu then status = "Der Computer wählt …"
+  elseif gm.phase == "pick" and p.cpu then status = "Computer is choosing …"
   end
   if gm.must_roll and gm.phase == "cup" and not status then
-    status = gm.took_over and "Übernommen: erst würfeln, dann schreiben" or "Erst würfeln, dann schreiben"
+    status = gm.took_over and "Carried over: roll first, then bank" or "Roll first, then bank"
   end
   if status and gm.phase ~= "farkle" and gm.phase ~= "written" and gm.phase ~= "offer" then
     g:text(x, ay + ah - 30, w, 26, status, { font = F(17, true), align = "center" })
@@ -804,8 +804,8 @@ local function draw_table(g, x, y, w, h)
   if gm.phase == "pick" and not p.cpu then
     local can_roll = info.state == "ok"
     local can_bank = info.state == "ok" and info.can_bank
-    button(g, x + w - 2 * bw - 12, by, bw, 60, "Würfeln", (not can_bank) and "primary" or nil, can_roll, can_roll and roll or nil)
-    button(g, x + w - bw, by, bw, 60, "Schreiben", "primary", can_bank, can_bank and bank or nil)
+    button(g, x + w - 2 * bw - 12, by, bw, 60, "Roll", (not can_bank) and "primary" or nil, can_roll, can_roll and roll or nil)
+    button(g, x + w - bw, by, bw, 60, "Bank", "primary", can_bank, can_bank and bank or nil)
   end
 end
 
@@ -822,10 +822,10 @@ local function draw_win(g)
   local cw, ch = math.min(W - 60, 520), 250
   local ox, oy = (W - cw) / 2, cy - ch / 2
   card(g, ox, oy, cw, ch)
-  g:text(ox, oy + 18, cw, 30, "GENAU 10.000", { font = F(19, true), align = "center" })
+  g:text(ox, oy + 18, cw, 30, "EXACTLY 10,000", { font = F(19, true), align = "center" })
   g:text(ox + 20, oy + 50, cw - 40, 80, p.name, { font = F(56, true), align = "center" })
-  g:text(ox, oy + 128, cw, 40, p.cpu and "gewinnt!" or (p.name == "Du" and "hast gewonnen!" or "gewinnt!"), { font = F(28, true), align = "center" })
-  g:text(ox, oy + 172, cw, 24, "nach " .. (gm.rounds or 1) .. " Runden", { font = F(17), align = "center" })
+  g:text(ox, oy + 128, cw, 40, p.cpu and "wins!" or (p.name == "You" and "win!" or "wins!"), { font = F(28, true), align = "center" })
+  g:text(ox, oy + 172, cw, 24, "after " .. (gm.rounds or 1) .. ((gm.rounds or 1) == 1 and " round" or " rounds"), { font = F(17), align = "center" })
   for i = 1, 5 do
     local x = ox + 40 + (i - 1) * (cw - 80) / 4
     die(g, x, oy + ch + 6, 36, ({ 1, 5, 1, 5, 1 })[i], (i * 17) % 40 - 20, false, false)
@@ -833,8 +833,8 @@ local function draw_win(g)
   local bw = 200
   local by = H - 78
   g:rect(W / 2 - bw - 20, by - 6, 2 * bw + 40, 70, { radius = 14, fill = 0 })
-  button(g, W / 2 - bw - 10, by, bw, 56, "Neues Spiel", "primary", true, new_game)
-  button(g, W / 2 + 10, by, bw, 56, "Menü", nil, true, function() C.state.game = nil; view = "menu"; focus = 1; C:invalidate("full") end)
+  button(g, W / 2 - bw - 10, by, bw, 56, "New Game", "primary", true, new_game)
+  button(g, W / 2 + 10, by, bw, 56, "Menu", nil, true, function() C.state.game = nil; view = "menu"; focus = 1; C:invalidate("full") end)
 end
 
 local function draw_game(g)
@@ -842,7 +842,7 @@ local function draw_game(g)
   if not gm then view = "menu"; return draw_menu(g) end
   if gm.phase == "win" then return draw_win(g) end
   local p = gm.players[gm.cur]
-  header(g, "10.000", (p.cpu and "Computer" or p.name) .. " ist dran")
+  header(g, "10,000", p.name == "You" and "Your turn" or ((p.cpu and "Computer" or p.name) .. "'s turn"))
   if LAND then
     draw_players(g, 16, 72, 220, H - 72 - 16)
     draw_table(g, 256, 66, W - 256 - 18, H - 66 - 12)
@@ -856,7 +856,7 @@ local function draw_game(g)
   end
 end
 
--- ------------------------------------------------------------------ Lebenszyklus
+-- ------------------------------------------------------------------ Lifecycle
 function on_load(ctx)
   C = ctx
   if ctx.motion then ctx.motion:enable(true) end
@@ -880,7 +880,7 @@ function on_draw(ctx, g)
   if view == "game" then draw_game(g)
   elseif view == "rules" then draw_rules(g)
   else draw_menu(g) end
-  -- Fokusrahmen bei Tastenbedienung
+  -- Focus ring for button navigation
   if keymode then
     local fz = {}
     for _, z in ipairs(zones) do if z.focusable then fz[#fz + 1] = z end end
@@ -899,8 +899,8 @@ local function hit(x, y)
   end
 end
 
--- Schütteln: würfelt wie der Knopf (Becher oder weiterwürfeln mit der Auswahl)
-local function schuetteln()
+-- Shake: rolls just like the button (cup or roll again with current selection)
+local function shake()
   if view ~= "game" then return false end
   local g = game()
   if not g or cur().cpu then return false end
@@ -908,9 +908,9 @@ local function schuetteln()
   if g.phase == "pick" then
     local info = sel_info()
     if info.state == "ok" and info.can_roll then roll(); return true end
-    local warum = { none = "Erst Würfel zur Seite legen, dann schütteln", invalid = "Diese Auswahl zählt nicht",
-                    over = "Das wäre über 10.000" }
-    set_hint(warum[info.state] or "Jetzt nicht würfeln", 2200)
+    local reasons = { none = "Set aside scoring dice first, then shake", invalid = "This selection doesn't score",
+                      over = "That would go over 10,000" }
+    set_hint(reasons[info.state] or "Cannot roll right now", 2200)
     C:invalidate()
     return true
   end
@@ -920,7 +920,7 @@ end
 function on_input(ctx, ev)
   C = ctx
   if ev.type == "key" and ev.key == "shake" then
-    if ev.phase == "down" then schuetteln() end
+    if ev.phase == "down" then shake() end
     return true
   end
   if ev.type == "pointer" then

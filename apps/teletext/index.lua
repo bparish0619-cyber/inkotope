@@ -187,7 +187,7 @@ local function require(n)
 end
 
 __mods['article'] = function()
--- A whole article behind a feed's item, as teletext pages: "Ganzen Artikel laden" on a Meldung.
+-- A whole article behind a feed's item, as teletext pages: "Full article" on a story.
 --
 --   A.sources(link)            -> { { url, kind = 'json' | 'html' } }, tried in turn
 --   A.from_json(body)          -> paragraphs, from the tagesschau API (content: text, headline)
@@ -203,7 +203,7 @@ local F = require('feeds')
 local tr = require('i18n').t
 local A = {}
 
-A.BACK = 98                 -- jump: back to the Meldung
+A.BACK = 98                 -- jump: back to the story
 A.MAX_CHARS = 7000          -- text kept of an article (about 8 screens)
 local SCREENS = 8
 
@@ -784,15 +784,12 @@ return F
 end
 
 __mods['i18n'] = function()
--- The app's words in English (the default) and German. I.t(key, ...) fills %s from the arguments.
+-- The app's UI strings in English. I.t(key, ...) fills %s from the arguments.
 -- The teletext pages themselves stay as the stations send them.
 
 local I = { lang = 'en' }
-I.LANGS = { 'en', 'de' }
-I.NAMES = { en = 'English', de = 'Deutsch' }
 
-local S = {}
-S.en = {
+local S = {
   app = 'Teletext', credit = 'Teletext · atomlabor.de',
   no_answer = 'no answer', error = 'Error: %s', no_request = 'Cannot send a request: %s',
   loading = 'Loading %s...', load_failed = 'Loading failed: %s', page_unreadable = 'Page %s cannot be read.',
@@ -809,11 +806,12 @@ S.en = {
   removed = 'Removed: %s', previous = 'Previous', more_items = 'More', remove_feed = 'Remove feed',
   remove_hint = 'Tap the feed to remove.', and_more = '... and %s more', no_feeds_yet = 'No feeds yet.',
   feed_file = 'List on the SD card: %s', my_feeds = 'My feeds', add = 'Add', remove = 'Remove', reload_file = 'Reload file',
-  feeds_loaded = '%s feeds loaded.', to_index = 'To the index', close = 'Close',
+  feeds_loaded = '%s feeds loaded.', to_index = 'To the index', close = 'Close', quit = 'Quit',
   auto_on = 'Auto: %s min', auto_off = 'Auto: off', more = 'More', update = 'Update',
   reveal_off = 'Hide concealed', reveal = 'Reveal', auto_every = 'Reloading every %s min.', auto_none = 'Automatic reload: off.',
-  lock_off_btn = 'Lock screen off', lock_btn = 'As lock screen', language = 'Language: %s',
+  lock_off_btn = 'Lock screen off', lock_btn = 'As lock screen',
   live = 'Live · %s min · %s', as_of = 'As of %s', stale = ' · old',
+  loading_wait = 'One moment...', no_page_loaded = 'No page loaded yet.', tap_page_or_station = 'Tap Page or Stations.',
   btn_page = 'Page', btn_stations = 'Stations', btn_more = 'More',
   sub_u = 'S%s', http = ' (HTTP %s)',
   land_DE = 'Germany', land_AT = 'Austria', land_CH = 'Switzerland', land_UK = 'United Kingdom', land_NL = 'Netherlands',
@@ -829,47 +827,11 @@ S.en = {
   cut = ' (shortened, the rest is on the website)', article_page = ' Article  ·  page %s of %s', more_web = ' (more on the website)',
   to_story = ' « To the story', next = 'Next » ',
 }
-S.de = {
-  app = 'Videotext', credit = 'Videotext · atomlabor.de',
-  no_answer = 'keine Antwort', error = 'Fehler: %s', no_request = 'Keine Anfrage möglich: %s',
-  loading = 'Lade %s...', load_failed = 'Laden fehlgeschlagen: %s', page_unreadable = 'Seite %s nicht lesbar.',
-  no_more_sub = 'Keine weitere Unterseite.', page_missing = 'Seite %s gibt es nicht%s.', pages_range = 'Seiten gehen von 100 bis 899.',
-  no_subs = 'Diese Seite hat keine Unterseiten.', first_sub = 'Das ist die erste Unterseite.',
-  not_feed = 'Seite %s ist kein Feed. Übersicht: 800', feed_unreachable = '%s: nicht erreichbar (HTTP %s)',
-  no_link = 'Diese Meldung hat keinen Link.', article_unreadable = 'Artikel nicht lesbar. Der Feed-Text bleibt.',
-  article_failed = 'Artikel nicht lesbar%s', loading_article = 'Lade Artikel...',
-  no_previous = 'Keine vorige Seite.', load_first = 'Erst eine Seite laden.',
-  no_lockscreen = 'Diese Firmware hat keinen App-Sperrbildschirm.', lock_off = 'Sperrbildschirm: aus.', lock_on = 'Sperrbildschirm: %s %s.',
-  page_title = 'Seite %s', keypad_hint = 'Drei Ziffern, wie auf der Fernbedienung.', cancel = 'Abbr.', back = 'Zurück',
-  stations = 'Sender', station_of = 'Sender: %s', now_pick = 'Jetzt: %s. Wähle ein Land.',
-  feed_address = 'Feed-Adresse (RSS oder Atom)', max_feeds = 'Höchstens %s Feeds.', no_keyboard = 'Keine Tastatur verfügbar.',
-  removed = 'Entfernt: %s', previous = 'Vorige', more_items = 'Weitere', remove_feed = 'Feed entfernen',
-  remove_hint = 'Tippe den Feed an, der weg soll.', and_more = '... und %s weitere', no_feeds_yet = 'Noch keine Feeds.',
-  feed_file = 'Liste auf der SD-Karte: %s', my_feeds = 'Meine Feeds', add = 'Hinzufügen', remove = 'Entfernen',
-  reload_file = 'Datei neu laden', feeds_loaded = '%s Feeds geladen.', to_index = 'Zur Übersicht', close = 'Schließen',
-  auto_on = 'Auto: %s min', auto_off = 'Auto: aus', more = 'Mehr', update = 'Aktualisieren',
-  reveal_off = 'Verdecktes aus', reveal = 'Aufdecken', auto_every = 'Neu laden alle %s min.', auto_none = 'Automatisch neu laden: aus.',
-  lock_off_btn = 'Sperrbildschirm aus', lock_btn = 'Als Sperrbildschirm', language = 'Sprache: %s',
-  live = 'Live · %s min · %s', as_of = 'Stand %s', stale = ' · alt',
-  btn_page = 'Seite', btn_stations = 'Sender', btn_more = 'Mehr',
-  sub_u = 'U%s', http = ' (HTTP %s)',
-  land_DE = 'Deutschland', land_AT = 'Österreich', land_CH = 'Schweiz', land_UK = 'Großbritannien', land_NL = 'Niederlande',
-  land_FI = 'Finnland', land_RSS = 'Meine Feeds', overview = 'Übersicht',
-  list_head = '# Meine Feeds: eine Adresse pro Zeile, optional |Titel',
-  idx_sub = ' Deine RSS- und Atom-Feeds', idx_none = ' Noch keine Feeds.', idx_how1 = ' Mehr > Meine Feeds > Hinzufügen,',
-  idx_how2 = ' oder eine Liste %s auf die', idx_how3 = ' SD-Karte: %s', idx_manage = ' Verwalten: Mehr > Meine Feeds', idx_sd = ' SD: %s',
-  n_items = ' %s Meldungen', newest = '  ·  neueste %s', tap_story = ' Meldung antippen  ·  < > blättert', story_k = ' Meldung %s von %s',
-  no_text = ' (kein Text im Feed)', all_stories = ' « Alle Meldungen', full_article = 'Ganzer Artikel » ', no_title = '(ohne Titel)',
-  not_a_feed = 'kein Feed unter dieser Adresse', too_big = 'zu groß (über 128 KB)', feed_empty = 'der Feed ist leer',
-  cut = ' (gekürzt, der Rest steht auf der Website)', article_page = ' Artikel  ·  Seite %s von %s', more_web = ' (weiter auf der Website)',
-  to_story = ' « Zur Meldung', next = 'Weiter » ',
-}
 
-function I.set(lang) I.lang = (lang == 'de') and 'de' or 'en' end
-function I.other() return I.lang == 'de' and 'en' or 'de' end
+function I.set() I.lang = 'en' end
 
 function I.t(key, ...)
-  local s = S[I.lang][key] or S.en[key] or key
+  local s = S[key] or key
   if select('#', ...) == 0 then return s end
   local args = table.pack(...)
   for k = 1, args.n do args[k] = tostring(args[k]) end
@@ -880,12 +842,12 @@ return I
 end
 
 __mods['rss'] = function()
--- Meine Feeds: the reader's own RSS and Atom feeds as teletext pages.
+-- My Feeds: the reader's own RSS and Atom feeds as teletext pages.
 --
 --   800        the index: one line per feed with its page number
 --   801 ..     a feed: subpage 1 its headlines (a tap on one opens it), subpages 2 .. its articles
 --
--- The list lives in feeds.txt (XTApps/videotext/files/ on the card, so it can also be written over
+-- The list lives in feeds.txt (XTApps/teletext/files/ on the card, so it can also be written over
 -- USB): one feed a line, "address" or "address|title", lines starting with # are left out.
 -- Parsing is feeds.lua's (from the RSS app of touch-licorice-apps).
 
@@ -901,7 +863,7 @@ R.FILE = 'feeds.txt'
 -- where the list is on the card, for the hints: the host's _C.files.path when it tells
 function R.folder()
   local ok, p = pcall(function() return _C.files.path end)
-  p = (ok and type(p) == 'string' and p ~= '') and p or '/AppFiles/videotext'
+  p = (ok and type(p) == 'string' and p ~= '') and p or '/AppFiles/teletext'
   return (p:gsub('/+$', '')) .. '/'
 end
 function R.where() return R.folder() .. R.FILE end
@@ -997,7 +959,7 @@ function R.index(list)
   lines[22] = tr('idx_manage')
   lines[23] = tr('idx_sd', R.where())
   local fast = { { tr('overview'), R.INDEX } }
-  -- "tagesschau.de - die erste Adresse" -> "tagesschau.de": the part before a separator
+  -- "Example News - Top Stories" -> "Example News": the part before a separator
   for k = 1, math.min(3, #list) do
     local n = R.name(list[k])
     n = n:match('^(.-)%s+[%-|:]%s+') or n:match('^(.-)%s+–%s+') or n
@@ -1006,7 +968,7 @@ function R.index(list)
   return rows_of(lines), fast
 end
 
--- the text of an item: the longer of its content and its summary, without a closing "mehr" link
+-- the text of an item: the longer of its content and its summary, without a closing "read more" link
 local ELLIPSIS = '\226\128\166'
 local function text_of(it)
   local function clean(html)
@@ -1109,7 +1071,7 @@ return R
 end
 
 __mods['tt'] = function()
--- Videotext pieces shared by the app (src/main.lua) and the lock screen (lockscreen.lua carries
+-- Teletext pieces shared by the app (src/main.lua) and the lock screen (lockscreen.lua carries
 -- its own copy: a lock entry loads alone): the stations, the decoders, the page model, the cache
 -- text and the e-ink renderer.
 --
@@ -1134,34 +1096,34 @@ __mods['tt'] = function()
 
 local T = {}
 T.COLS, T.ROWS = 40, 23
-T.UA = 'Mozilla/5.0 (compatible; XteinkVideotext/1.5)'
+T.UA = 'Mozilla/5.0 (compatible; XteinkTeletext/1.5)'
 
-local CH_FAST = { { 'Kurz', 101 }, { 'Sport', 180 }, { 'Meteo', 500 }, { 'TV', 700 } }
-local FR_FAST = { { 'Index', 101 }, { 'Sport', 180 }, { 'Météo', 500 }, { 'TV', 700 } }
-local IT_FAST = { { 'Indice', 101 }, { 'Sport', 180 }, { 'Meteo', 500 }, { 'TV', 700 } }
-local ORF_FAST = { { 'Übersicht', 100 }, { 'Schlagz.', 111 }, { 'Sport', 200 }, { 'Wetter', 600 } }
+local CH_FAST = { { 'Brief', 101 }, { 'Sport', 180 }, { 'Weather', 500 }, { 'TV', 700 } }
+local FR_FAST = { { 'Index', 101 }, { 'Sport', 180 }, { 'Weather', 500 }, { 'TV', 700 } }
+local IT_FAST = { { 'Index', 101 }, { 'Sport', 180 }, { 'Weather', 500 }, { 'TV', 700 } }
+local ORF_FAST = { { 'Index', 100 }, { 'Headl.', 111 }, { 'Sport', 200 }, { 'Weather', 600 } }
 local function srg(id, name, ch, nat, fast) return { id = id, name = name, land = 'CH', kind = 'srg', ch = ch, nat = nat, fast = fast } end
 local function orf(id, name, ch, fast) return { id = id, name = name, land = 'AT', kind = 'orf', ch = ch, nat = 'de', fast = fast } end
 local function tti(id, name, land, base, nat, fast) return { id = id, name = name, land = land, kind = 'tti', base = base, nat = nat, fast = fast } end
 
 T.STATIONS = {
   { id = 'ard', name = 'ARD Text', land = 'DE', kind = 'ard', nat = 'de',
-    fast = { { 'Start', 100 }, { 'Sport', 200 }, { 'Wetter', 171 }, { 'Börse', 710 } } },
+    fast = { { 'Start', 100 }, { 'Sport', 200 }, { 'Weather', 171 }, { 'Markets', 710 } } },
   { id = 'ndr', name = 'NDR Text', land = 'DE', kind = 'ndr', nat = 'de',
-    fast = { { 'Inhalt', 101 }, { 'Sport', 200 }, { 'TV', 300 }, { 'Wetter', 650 } } },
+    fast = { { 'Index', 101 }, { 'Sport', 200 }, { 'TV', 300 }, { 'Weather', 650 } } },
   { id = 'hr', name = 'hr-text', land = 'DE', kind = 'ttxweb', nat = 'de',
     base = 'https://www.hr-text.hr-fernsehen.de/ttxweb/?',
-    fast = { { 'Inhalt', 102 }, { 'Nachr.', 112 }, { 'Wetter', 170 }, { 'Sport', 200 } } },
+    fast = { { 'Index', 102 }, { 'News', 112 }, { 'Weather', 170 }, { 'Sport', 200 } } },
   { id = 'swrbw', name = 'SWR BW', land = 'DE', kind = 'ttxweb', nat = 'de',
     base = 'https://wraps.swr.de/videotext/?stream=bw&',
-    fast = { { 'Inhalt', 101 }, { 'Nachr.', 112 }, { 'Wetter', 151 }, { 'Sport', 200 } } },
+    fast = { { 'Index', 101 }, { 'News', 112 }, { 'Weather', 151 }, { 'Sport', 200 } } },
   { id = 'swrrp', name = 'SWR RP', land = 'DE', kind = 'ttxweb', nat = 'de',
     base = 'https://wraps.swr.de/videotext/?stream=rp&',
-    fast = { { 'Inhalt', 101 }, { 'Nachr.', 112 }, { 'Wetter', 151 }, { 'Sport', 200 } } },
+    fast = { { 'Index', 101 }, { 'News', 112 }, { 'Weather', 151 }, { 'Sport', 200 } } },
   orf('orf1', 'ORF 1', 'orf1', ORF_FAST),
   orf('orf2', 'ORF 2', 'orf2', ORF_FAST),
-  orf('orf3', 'ORF III', 'orfiii', { { 'Übersicht', 100 }, { 'TV', 300 }, { 'Kultur', 400 }, { 'Wetter', 600 } }),
-  orf('orfs', 'ORF Sport+', 'sportplus', { { 'Übersicht', 100 }, { 'Sport', 200 }, { 'TV', 300 }, { 'Wetter', 600 } }),
+  orf('orf3', 'ORF III', 'orfiii', { { 'Index', 100 }, { 'TV', 300 }, { 'Culture', 400 }, { 'Weather', 600 } }),
+  orf('orfs', 'ORF Sport+', 'sportplus', { { 'Index', 100 }, { 'Sport', 200 }, { 'TV', 300 }, { 'Weather', 600 } }),
   srg('srf1', 'SRF 1', 'SRF1', 'de', CH_FAST),
   srg('srf2', 'SRF zwei', 'SRFzwei', 'de', CH_FAST),
   srg('srfi', 'SRF info', 'SRFInfo', 'de', CH_FAST),
@@ -1181,10 +1143,10 @@ T.STATIONS = {
   tti('hbn', 'HBN Teksti', 'FI', 'https://feeds.bmn-online.nl/svn/teletext/hbn1/', 'fi', { { 'Index', 100 } }),
 }
 -- the reader's own feeds as teletext pages (rss.lua makes them; nothing to fetch for page 800)
-T.STATIONS[#T.STATIONS + 1] = { id = 'rss', name = 'Meine Feeds', land = 'RSS', kind = 'rss', nat = 'de',
-                                fast = { { 'Übersicht', 800 } } }
-T.LANDS = { { 'DE', 'Deutschland' }, { 'AT', 'Österreich' }, { 'CH', 'Schweiz' }, { 'UK', 'Großbritannien' },
-            { 'NL', 'Niederlande' }, { 'FI', 'Finnland' }, { 'RSS', 'Meine Feeds' } }
+T.STATIONS[#T.STATIONS + 1] = { id = 'rss', name = 'My feeds', land = 'RSS', kind = 'rss', nat = 'de',
+                                fast = { { 'Index', 800 } } }
+T.LANDS = { { 'DE', 'Germany' }, { 'AT', 'Austria' }, { 'CH', 'Switzerland' }, { 'UK', 'United Kingdom' },
+            { 'NL', 'Netherlands' }, { 'FI', 'Finland' }, { 'RSS', 'My feeds' } }
 
 function T.station(id)
   for _k, s in ipairs(T.STATIONS) do if s.id == id then return s end end
@@ -1877,10 +1839,10 @@ function T.parse(st, body, code)
   return res, why
 end
 parse_answer = function(st, body, code)
-  if type(body) ~= 'string' then return nil, 'keine Antwort' end
+  if type(body) ~= 'string' then return nil, 'no answer' end
   if code and code >= 500 then return nil, 'HTTP ' .. code end
-  if code and code >= 300 and code < 400 then return nil, 'HTTP ' .. code .. ' (Umleitung)' end
-  if code == 401 or code == 403 or code == 429 then return nil, 'HTTP ' .. code .. ' (abgewiesen)' end
+  if code and code >= 300 and code < 400 then return nil, 'HTTP ' .. code .. ' (redirect)' end
+  if code == 401 or code == 403 or code == 429 then return nil, 'HTTP ' .. code .. ' (rejected)' end
   if code and code >= 400 then return nil, 'missing' end
   if st.kind == 'srg' then
     local okj, d = pcall(function() return _C.json:decode(body) end)
@@ -2207,19 +2169,18 @@ end
 return T
 end
 
--- Teletext / Videotext for XTOS Licorice, API 2.18 (uses tools/gamekit, src/tt.lua, src/rss.lua,
--- src/feeds.lua, src/article.lua, src/i18n.lua). English by default, German under More > Language.
--- Needs Wi-Fi. Made by atomlabor.de.
+-- Teletext for XTOS Licorice, API 2.18 (uses tools/gamekit, src/tt.lua, src/rss.lua,
+-- src/feeds.lua, src/article.lua, src/i18n.lua). Needs Wi-Fi. Made by atomlabor.de.
 --
 -- Live teletext pages from 22 services in Germany, Austria, Switzerland, the UK, the Netherlands
 -- and Finland (tt.lua lists them), and the reader's own RSS / Atom feeds as teletext pages
--- (rss.lua: "Meine Feeds", page 800 on), drawn for e-ink: text and mosaic graphics in black,
+-- (rss.lua: "My Feeds", page 800 on), drawn for e-ink: text and mosaic graphics in black,
 -- coloured bars as frames. Three digits on the keypad open a page as on a remote; a page number on
 -- the page opens it when tapped; P- / P+ step through the pages, < / > (or the side keys up and
 -- down) through the subpages; the four buttons under the page are its Fastext. Every station
 -- opens where it was left. The page shown is kept in page.txt, so the app opens at once, and is
--- fetched again when older than the Auto interval (Mehr -> Auto: 1, 2 or 5 minutes, or off).
--- Mehr -> Als Sperrbildschirm makes this page the lock screen (lockscreen.lua draws lock.txt).
+-- fetched again when older than the Auto interval (More -> Auto: 1, 2 or 5 minutes, or off).
+-- More -> As lock screen makes this page the lock screen (lockscreen.lua draws lock.txt).
 
 local T = require('tt')
 local R = require('rss')
@@ -2234,12 +2195,12 @@ local BTN_Y, BTN_H = 704, 64
 local MAX_HISTORY = 20
 local AUTO_STEPS = { 1, 2, 5, 0 }       -- minutes; 0 = off
 
-local cfg = { station = 'ard', page = 100, auto_min = 2, reveal = false, lock = false, pages = {}, lang = 'en' }
+local cfg = { station = 'ard', page = 100, auto_min = 2, reveal = false, lock = false, pages = {} }
 local P = nil                    -- the page shown (tt's page model)
 local raws = nil                 -- a page whose subpages came at once: { station, page, res }, in memory only
 local links = {}                 -- page numbers on the screen: tap boxes, from the last on_draw
 local history = {}
-local feeds = {}                 -- Meine Feeds: { { url, title } }
+local feeds = {}                 -- My Feeds: { { url, title } }
 local status, busy_label, ERR = nil, nil, nil
 local digits = nil               -- the keypad's digits while it is open
 local open_stations, open_feeds  -- boxes (below)
@@ -2267,7 +2228,7 @@ local function start_page(sid) return T.station(sid).kind == 'rss' and R.INDEX o
 
 local function save_cfg()
   local out = { 'station=' .. cfg.station, 'page=' .. cfg.page, 'auto_min=' .. cfg.auto_min, 'lock=' .. tostring(cfg.lock),
-                'lock_station=' .. (cfg.lock_station or ''), 'lock_page=' .. (cfg.lock_page or ''), 'feeds_rev=' .. R.REV, 'lang=' .. cfg.lang }
+                'lock_station=' .. (cfg.lock_station or ''), 'lock_page=' .. (cfg.lock_page or ''), 'feeds_rev=' .. R.REV }
   for sid, pg in pairs(cfg.pages) do out[#out + 1] = 'page_' .. sid .. '=' .. pg end
   kit.write('settings.txt', table.concat(out, '\n'))
 end
@@ -2307,8 +2268,6 @@ local function load_cfg()
   cfg.page = tonumber(t.page) or start_page(cfg.station)
   cfg.auto_min = tonumber(t.auto_min) or (t.auto == 'false' and 0 or 2)
   cfg.lock = t.lock == 'true'
-  cfg.lang = t.lang == 'de' and 'de' or 'en'
-  I.set(cfg.lang)
   cfg.lock_station, cfg.lock_page = (t.lock_station ~= '' and t.lock_station or nil), tonumber(t.lock_page)
   cfg.pages = {}
   for sid, pg in (text or ''):gmatch('page_([%w]+)=(%d+)') do cfg.pages[sid] = tonumber(pg) end
@@ -2418,7 +2377,7 @@ local function wrap(page) if page > 899 then return 100 elseif page < 100 then r
 
 local fetch
 
--- Meine Feeds: page 800 is made here, the others are their feeds
+-- My Feeds: page 800 is made here, the others are their feeds
 local function fetch_rss(s, page, sub, o)
   if page == R.INDEX then
     if o.history then push_history() end
@@ -2539,7 +2498,7 @@ local function step_sub(d)
   end
 end
 
--- the whole article behind a Meldung: its screens become the subpages until « Zurück zur Meldung
+-- the whole article behind a story: its screens become the subpages until « To the story
 local function in_article() return raws and raws.article and P and raws.station == P.station and raws.page == P.page end
 
 local function back_to_item()
@@ -2665,8 +2624,8 @@ local function choose_station(sid)
   end
 end
 
-local function open_land(land, name)
-  local list = T.stations_of(land)
+local function open_country(country, name)
+  local list = T.stations_of(country)
   if #list == 1 then choose_station(list[1].id); return end
   local rows, row = {}, {}
   for _k, s in ipairs(list) do
@@ -2682,7 +2641,7 @@ open_stations = function()
   local rows, row = {}, {}
   for _k, l in ipairs(T.LANDS) do
     local lname = tr('land_' .. l[1])
-    row[#row + 1] = { lname, function() open_land(l[1], lname) end }
+    row[#row + 1] = { lname, function() open_country(l[1], lname) end }
     if #row == 2 then rows[#rows + 1] = row; row = {} end
   end
   if #row > 0 then rows[#rows + 1] = row end
@@ -2690,7 +2649,7 @@ open_stations = function()
              cancel = function() kit.close() end })
 end
 
------------------------------------------------------------------- Meine Feeds
+------------------------------------------------------------------ My Feeds
 
 local function go_feeds(page) fetch(page, 1, { station = 'rss', history = true }) end
 
@@ -2758,14 +2717,6 @@ open_feeds = function()
     cancel = function() kit.close() end })
 end
 
-local function set_lang(lang)
-  cfg.lang = lang
-  I.set(lang)
-  save_cfg()
-  status = nil
-  if P and P.station == 'rss' then fetch(P.page, P.sub, { station = 'rss' }) end
-end
-
 local function auto_label() return cfg.auto_min > 0 and tr('auto_on', cfg.auto_min) or tr('auto_off') end
 local function next_auto()
   for k, m in ipairs(AUTO_STEPS) do
@@ -2787,9 +2738,8 @@ local function open_more()
         end } },
     { { tr('my_feeds'), function() kit.close(); open_feeds() end },
       { locked and tr('lock_off_btn') or tr('lock_btn'), function() kit.close(); toggle_lock() end } },
-    { { tr('language', I.NAMES[I.other()]), function() kit.close(); set_lang(I.other()) end },
-      { I.lang == 'de' and 'Beenden' or 'Quit', function() kit.close(); pcall(function() if _C and _C.quit then _C:quit() end end) end } },
-    { { tr('close'), function() kit.close() end } } },
+    { { tr('quit'), function() kit.close(); pcall(function() if _C and _C.quit then _C:quit() end end) end },
+      { tr('close'), function() kit.close() end } } },
     cancel = function() kit.close() end })
 end
 
@@ -3007,8 +2957,8 @@ function on_draw(c, gg)
     if P then
       T.draw_page(gg, P.rows, X0, Y0, CW, RH, { reveal = cfg.reveal, links = wants_links() and links or nil, budget = 900 })
     else
-      gg:text(16, 200, busy_label and 'Einen Moment...' or 'Noch keine Seite geladen.', { font = kit.font('medium') })
-      gg:text(16, 236, 'Tippe auf Seite oder einen Sender.', { font = kit.font('small') })
+      gg:text(16, 200, busy_label and tr('loading_wait') or tr('no_page_loaded'), { font = kit.font('medium') })
+      gg:text(16, 236, tr('tap_page_or_station'), { font = kit.font('small') })
     end
     local fs = kit.font('small')
     local lh = kit.line_h('small')

@@ -552,26 +552,26 @@ ctx.device = {
   keep_awake = function() return true end,
 }
 ctx.budget = { extend = function(_, ms) sys.extend(int(ms or 2000)) return true end }
--- Bewegungssensor: ctx.motion:enable() schaltet ihn ein (bis die App endet); danach kommt beim
--- Schütteln ein Tastenereignis key = "shake". ctx.motion:read() liefert x, y, z in g.
+-- Motion sensor: ctx.motion:enable() turns it on (until the app exits); shaking then sends a
+-- key event with key = "shake". ctx.motion:read() returns x, y, z in g.
 ctx.motion = {
   enable = function(_, on) sys.motion_enable(on ~= false) return true end,
   read = function() return sys.motion_read() end,
 }
--- Geräteeinstellungen lesen (z. B. "ble_hid" = BT-Tastatur verbunden, "lang")
+-- Read device preferences (e.g. "ble_hid" = Bluetooth keyboard connected)
 ctx.prefs = { get = function(_, k) return sys.pref_get(tostring(k)) end }
--- Text an die Uhrseite heften: erste Zeile = Titel, weitere Zeilen = Inhalt; "" löst den Pin.
--- art: "note" oder "todo" (bei "todo" aktualisiert auch ein Web-Upload von /notizen/todos.txt den Pin)
+-- Pin text to the clock screen: first line = title, remaining lines = body; "" clears the pin.
+-- kind: "note" or "todo" (for "todo", a web upload of /notes/todos.txt also updates the pin)
 ctx.clock_pin = {
-  set = function(_, text, art)
+  set = function(_, text, kind)
     text = tostring(text or "")
     if #text > 500 then text = text:sub(1, 500):gsub("[\192-\255][\128-\191]*$", "") end
-    if sys.pref_get("uhr_pin") ~= text then sys.pref_set("uhr_pin", text) end
-    art = text ~= "" and tostring(art or "note") or ""
-    if sys.pref_get("uhr_pin_art") ~= art then sys.pref_set("uhr_pin_art", art) end
+    if sys.pref_get("clock_pin") ~= text then sys.pref_set("clock_pin", text) end
+    kind = text ~= "" and tostring(kind or "note") or ""
+    if sys.pref_get("clock_pin_kind") ~= kind then sys.pref_set("clock_pin_kind", kind) end
     return true
   end,
-  get = function() return sys.pref_get("uhr_pin") or "", sys.pref_get("uhr_pin_art") or "" end,
+  get = function() return sys.pref_get("clock_pin") or "", sys.pref_get("clock_pin_kind") or "" end,
 }
 local function pkg_read(_, p)
   p = tostring(p or "")
@@ -588,29 +588,20 @@ ctx.capabilities = { pointer = true, up = true, down = true, ok = true, back = t
                      dialog = true, layers = true, image_transform = false, ui = false, reader = false, nn = false,
                      frontlight = false, image_decode = false, lockscreen_timer = false }
 
-local function load_locale()
-  local l = sys.pref_get("lang")
-  if l == "de" then return "de" end
-  return "en"
-end
-
 ctx.i18n = {
-  locale = load_locale(),
-  set_locale = function(self, loc)
-    loc = (loc == "de") and "de" or "en"
-    self.locale = loc
-    sys.pref_set("lang", loc)
-    sys.pref_set("kb_lang", loc)
-    return loc
+  locale = "en",
+  set_locale = function(self)
+    self.locale = "en"
+    return "en"
   end,
-  pick = function(self, en, de)
-    return self.locale == "de" and (de or en) or en
+  pick = function(_, en)
+    return en
   end,
-  t = function(self, k, dict)
+  t = function(_, k, dict)
     if type(dict) == "table" then
       local entry = dict[k]
       if type(entry) == "table" then
-        return entry[self.locale] or entry.en or k
+        return entry.en or k
       end
       return entry or k
     end
@@ -708,7 +699,7 @@ function Zip:read(name)
   if not e then return nil, "not_in_archive" end
   return sys.zip_read(self.path, e.off, e.method, e.csize, e.size, e.crc)
 end
--- o.fill = true: Fläche ganz füllen, mittig zuschneiden (sonst einpassen)
+-- o.fill = true: fill the entire area and center-crop (otherwise fit inside)
 function sd:image(p, maxw, maxh, o)
   local fill = type(o) == "table" and o.fill and true or false
   local id, w, h, ow, oh = sys.img_load(tostring(p), int(maxw or 800), int(maxh or 480), fill)
@@ -785,7 +776,7 @@ local function draw_toast()
   sys.text(f.idx, x + 20, y + 12, cut(f, toast_text, tw - 40, ""), 0)
 end
 
---@EINGABE@
+--@INPUT@
 
 ctx.wifi = {
   scan = function() return sys.wifi_scan() end,
@@ -828,7 +819,7 @@ function handlers.start(entry, id, version, state)
   app_id = id
   ctx.app = { id = id, version = version }
   ctx.launch_arg = sys.launch_arg()
-  ctx.i18n.locale = load_locale()
+  ctx.i18n.locale = "en"
   local st = state and json.decode(state)
   ctx.state = type(st) == "table" and st or {}
   local src = sys.source(entry)
@@ -841,12 +832,12 @@ function handlers.start(entry, id, version, state)
 end
 function handlers.draw()
   g:clear(0)
-  if Eingabe.active() then Eingabe.draw()
+  if Input.active() then Input.draw()
   elseif on_draw then on_draw(ctx, g) end
   draw_toast()
 end
 function handlers.input(ev)
-  if Eingabe.active() then return Eingabe.input(ev) end
+  if Input.active() then return Input.input(ev) end
   if on_input then return on_input(ctx, ev) and true or false end
   return false
 end
@@ -857,7 +848,7 @@ function handlers.leave()
 end
 function handlers.pause() if on_pause then on_pause(ctx) end end
 function handlers.resume()
-  ctx.i18n.locale = load_locale()
+  ctx.i18n.locale = "en"
   if on_resume then on_resume(ctx) end
   dirty = true
 end

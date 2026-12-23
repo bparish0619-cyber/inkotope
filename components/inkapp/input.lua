@@ -1,60 +1,52 @@
--- ---------------------------------------------------------------- Texteingabe
+-- ---------------------------------------------------------------- Text input
 -- ctx.input:text({title, text, max_bytes, secret, multiline, hint}, fn(ctx, text))
--- Bildschirmtastatur (Deutsch QWERTZ mit ä ö ü ß, Englisch QWERTY, Ziffern und Zeichen).
--- Liegt über der App, solange sie offen ist; fn bekommt den Text, bei Abbruch nil.
--- Tastenraster nach Sticky OS (MIT, github.com/Sticky-OS/sticky-os).
-local Eingabe
+-- On-screen keyboard (English QWERTY, digits, and symbols).
+-- Overlays the app while open; fn receives the text, or nil if cancelled.
+-- Key grid based on Sticky OS (MIT, github.com/Sticky-OS/sticky-os).
+local Input
 do
-  local E = {}
+  local I = {}
   local kb = nil
 
   -- ---------- Text (UTF-8)
-  local function weg(t)
+  local function backspace_char(t)
     if t == "" then return t end
     local o = uoff(t, -1)
     return o and t:sub(1, o - 1) or t:sub(1, -2)
   end
-  local GROSS = { ["ä"] = "Ä", ["ö"] = "Ö", ["ü"] = "Ü" }
-  local function gross(c)
-    if GROSS[c] then return GROSS[c] end
+  local function to_upper(c)
     return c:upper()
   end
-  local function satzanfang(t)
+  local function at_sentence_start(t)
     if t == "" or t:sub(-1) == "\n" then return true end
     return t:match("[%.!?]%s+$") ~= nil
   end
-  local function gross_jetzt() return kb.shift > 0 or (kb.caps_auto and satzanfang(kb.text)) end
+  local function is_upper() return kb.shift > 0 or (kb.caps_auto and at_sentence_start(kb.text)) end
 
-  local function lang()
-    local l = sys.pref_get("kb_lang")
-    if l ~= "en" then l = "de" end
-    return l
-  end
-
-  local function neu_zeichnen(sofort)
+  local function redraw(immediate)
     if kb.timer then ctx:cancel(kb.timer); kb.timer = nil end
-    if sofort then dirty = true; return end
+    if immediate then dirty = true; return end
     kb.timer = ctx:after(220, function()
       if kb then kb.timer = nil end
       dirty = true
     end)
   end
 
-  local function anfuegen(c)
-    if kb.max and #kb.text + #c > kb.max then kb.note = "Text ist voll"; return end
+  local function append(c)
+    if kb.max and #kb.text + #c > kb.max then kb.note = "Text limit reached"; return end
     kb.text = kb.text .. c
     kb.note = nil
   end
 
-  local function tippe(c)
-    if c:match("^%a$") or GROSS[c] then
-      if gross_jetzt() then c = gross(c) end
+  local function type_char(c)
+    if c:match("^%a$") then
+      if is_upper() then c = to_upper(c) end
       if kb.shift == 1 then kb.shift = 0 end
     end
-    anfuegen(c)
+    append(c)
   end
 
-  local function schliessen(ok)
+  local function close(ok)
     local k = kb
     kb = nil
     if k.timer then ctx:cancel(k.timer) end
@@ -62,27 +54,26 @@ do
     if k.fn then k.fn(ctx, ok and k.text or nil) end
   end
 
-  -- ---------- Tastenreihen
-  local REIHEN = {
-    de = { "qwertzuiopü", "asdfghjklöä", "yxcvbnmß" },
-    en = { "qwertyuiop", "asdfghjkl", "zxcvbnm" },
+  -- ---------- Key rows
+  local ROWS = {
+    abc = { "qwertyuiop", "asdfghjkl", "zxcvbnm" },
     sym = { "1234567890", "@#&-+()/:\"", "?!';%*=" },
-    sym2 = { "[]{}<>^~|\\", "€$_`@#&+§", "°-/:;%" },
+    sym2 = { "[]{}<>^~|\\", "$_`@#&+~=", "°-/:;%" },
   }
-  local function zeichen(s)
+  local function split_chars(s)
     local t = {}
     for _, c in utf8.codes(s) do t[#t + 1] = utf8.char(c) end
     return t
   end
 
-  -- BT-Tastatur verbunden? Dann nur Textfeld + Leiste mit Speichern (Bildschirmtastatur auf Wunsch)
-  local function nur_leiste()
+  -- Bluetooth keyboard connected? Show only text field and Save bar (OSK available on demand)
+  local function bar_only()
     return kb.osk ~= true and sys.pref_get("ble_hid") == "1"
   end
 
   local function layout(w, h)
     local L = { keys = {} }
-    if nur_leiste() then
+    if bar_only() then
       local bh = w >= h and 60 or 70
       L.rh = bh
       L.fy = 56
@@ -91,10 +82,10 @@ do
       if not kb.multiline then L.fh = min(L.fh, 96) end
       local yb = h - 6 - bh
       local bw = (w - 8 - 2 * 6) // 3
-      L.keys[1] = { x = 4, y = yb, w = bw, h = bh - 6, code = "osk", label = "Bildschirmtastatur" }
-      L.keys[2] = { x = 4 + bw + 6, y = yb, w = bw, h = bh - 6, code = "info", label = "BT-Tastatur aktiv" }
+      L.keys[1] = { x = 4, y = yb, w = bw, h = bh - 6, code = "osk", label = "On-Screen Keyboard" }
+      L.keys[2] = { x = 4 + bw + 6, y = yb, w = bw, h = bh - 6, code = "info", label = "BT Keyboard Active" }
       L.keys[3] = { x = 4 + 2 * (bw + 6), y = yb, w = w - 8 - 2 * (bw + 6), h = bh - 6, code = "ok", label = kb.ok_label }
-      L.kompakt = true
+      L.compact = true
       return L
     end
     local rh = min(w >= h and 88 or 108, (h - 8 - 56 - 70 - 8) // 4)
@@ -108,22 +99,21 @@ do
     end
     local M, GAP = 4, 6
     local kh = rh - GAP
-    -- untere Reihe (Zwanzigstel der Breite)
-    local unten = { { kb.mode == "abc" and "sym" or "abc", 3, kb.mode == "abc" and "?123" or "ABC" }, { ",", 2, "," } }
-    unten[#unten + 1] = { " ", kb.multiline and 5 or 7, "" }
-    if kb.multiline then unten[#unten + 1] = { "\n", 2, "Neu" } end
-    unten[#unten + 1] = { "lang", 2, kb.lang == "de" and "DE" or "EN" }
-    unten[#unten + 1] = { ".", 2, "." }
-    unten[#unten + 1] = { "ok", 4, kb.ok_label }
+    -- Bottom row (in twentieths of screen width)
+    local bottom = { { kb.mode == "abc" and "sym" or "abc", 3, kb.mode == "abc" and "?123" or "ABC" }, { ",", 2, "," } }
+    bottom[#bottom + 1] = { " ", kb.multiline and 7 or 9, "" }
+    if kb.multiline then bottom[#bottom + 1] = { "\n", 2, "Enter" } end
+    bottom[#bottom + 1] = { ".", 2, "." }
+    bottom[#bottom + 1] = { "ok", 4, kb.ok_label }
     local px = function(i, n) return M + i * (w - 2 * M) // n end
     local acc = 0
     local yb = h - 6 - rh
-    for _, u in ipairs(unten) do
+    for _, u in ipairs(bottom) do
       key(px(acc, 20) + GAP // 2, yb, px(acc + u[2], 20) - px(acc, 20) - GAP, kh, u[1], u[3])
       acc = acc + u[2]
     end
-    local src = kb.mode == "abc" and REIHEN[kb.lang] or REIHEN[kb.mode]
-    local rows = { zeichen(src[1]), zeichen(src[2]), zeichen(src[3]) }
+    local src = ROWS[kb.mode] or ROWS.abc
+    local rows = { split_chars(src[1]), split_chars(src[2]), split_chars(src[3]) }
     local cols = max(10, #rows[1], #rows[2], #rows[3] + 2)
     local H2 = 2 * cols
     for r = 1, 2 do
@@ -146,16 +136,16 @@ do
     return L
   end
 
-  -- ---------- Zeichnen
-  local function pfeil_hoch(x, y, s, c, voll)
+  -- ---------- Drawing
+  local function arrow_up(x, y, s, c, filled)
     local pts = { x, y - s, x + s, y, x + s // 2, y, x + s // 2, y + s, x - s // 2, y + s, x - s // 2, y, x - s, y }
-    if voll then g:polygon(pts, { fill = true, color = c })
+    if filled then g:polygon(pts, { fill = true, color = c })
     else
       pts[#pts + 1] = pts[1]; pts[#pts + 1] = pts[2]
       g:polyline(pts, { color = c, line_width = 2 })
     end
   end
-  local function rueck(x, y, s, c)
+  local function draw_backspace(x, y, s, c)
     local pts = { x - s, y, x - s // 2, y - s * 2 // 3, x + s, y - s * 2 // 3, x + s, y + s * 2 // 3, x - s // 2, y + s * 2 // 3 }
     pts[#pts + 1] = pts[1]; pts[#pts + 1] = pts[2]
     g:polyline(pts, { color = c, line_width = 2 })
@@ -163,27 +153,27 @@ do
     g:line(x - 2, y + s // 3, x + s // 2 + 2, y - s // 3, { color = c, line_width = 2 })
   end
 
-  function E.draw()
+  function I.draw()
     local w, h = sys.screen()
     g:clear(0)
     local L = layout(w, h)
     kb.L = L
-    -- Kopf: Titel, rechts Abbrechen (und Zeigen bei Passwörtern)
+    -- Header: title on the left, Cancel (and Show/Hide for passwords) on the right
     local tf = pick_font(22, true)
     local bf = pick_font(19, true)
-    local abw = 140
-    g:rect(w - abw - 8, 8, abw, 40, { radius = 10, line_width = 2 })
-    g:text(w - abw - 8, 8, abw, 40, "Abbrechen", { font = bf, align = "center", valign = "middle" })
-    local rx = w - abw - 16
+    local cancel_w = 140
+    g:rect(w - cancel_w - 8, 8, cancel_w, 40, { radius = 10, line_width = 2 })
+    g:text(w - cancel_w - 8, 8, cancel_w, 40, "Cancel", { font = bf, align = "center", valign = "middle" })
+    local rx = w - cancel_w - 16
     if kb.secret then
       g:rect(rx - 120, 8, 120, 40, { radius = 10, line_width = 2, fill = kb.reveal and true or nil })
-      g:text(rx - 120, 8, 120, 40, kb.reveal and "Verbergen" or "Zeigen", { font = bf, align = "center", valign = "middle", color = kb.reveal and 0 or 15 })
+      g:text(rx - 120, 8, 120, 40, kb.reveal and "Hide" or "Show", { font = bf, align = "center", valign = "middle", color = kb.reveal and 0 or 15 })
       rx = rx - 128
     end
-    local titel = kb.title or "Eingabe"
-    if sys.measure(tf.idx, titel) > rx - 20 then tf = pick_font(17, true) end
-    g:text(12, 8, rx - 20, 40, titel, { font = tf, valign = "middle", wrap = true })
-    -- Textfeld
+    local title = kb.title or "Input"
+    if sys.measure(tf.idx, title) > rx - 20 then tf = pick_font(17, true) end
+    g:text(12, 8, rx - 20, 40, title, { font = tf, valign = "middle", wrap = true })
+    -- Text box
     g:rect(6, L.fy, w - 12, L.fh, { radius = 12, line_width = 2 })
     local ff = pick_font(L.fh >= 90 and 28 or 24, false)
     local shown = kb.text
@@ -207,7 +197,7 @@ do
       g:rect(w - 14 - nw, L.fy + L.fh - 30, nw, 24, { radius = 8, fill = true })
       g:text(w - 14 - nw, L.fy + L.fh - 30, nw, 24, kb.note, { font = nf, align = "center", valign = "middle", color = 0 })
     end
-    -- Tasten
+    -- Keys
     local kf = pick_font(L.rh >= 70 and 28 or 24, false)
     local kfs = pick_font(19, true)
     for _, k in ipairs(L.keys) do
@@ -218,15 +208,15 @@ do
       local c = inv and 0 or 15
       local cx, cy = k.x + k.w // 2, k.y + k.h // 2
       if k.code == "shift" then
-        pfeil_hoch(cx, cy - 2, 12, c, kb.shift == 2)
+        arrow_up(cx, cy - 2, 12, c, kb.shift == 2)
         if kb.shift == 2 then g:line(cx - 12, cy + 16, cx + 12, cy + 16, { color = c, line_width = 3 }) end
       elseif k.code == "\b" then
-        rueck(cx, cy, 14, c)
+        draw_backspace(cx, cy, 14, c)
       else
         local lab = k.label
         if not lab then
           lab = k.code
-          if kb.mode == "abc" and gross_jetzt() then lab = gross(lab) end
+          if kb.mode == "abc" and is_upper() then lab = to_upper(lab) end
         end
         local f = kf
         if (ulen(lab) or #lab) > 1 then
@@ -241,67 +231,58 @@ do
     end
   end
 
-  -- ---------- Eingaben
+  -- ---------- Input handling
   local function in_box(k, x, y) return x >= k.x and x < k.x + k.w and y >= k.y and y < k.y + k.h end
 
-  local function taste(code, lang_druck)
-    if code == "ok" then schliessen(true); return end
+  local function press_key(code, long_press)
+    if code == "ok" then close(true); return end
     if code == "info" then return end
-    if code == "osk" then kb.osk = true; neu_zeichnen(true); return end
+    if code == "osk" then kb.osk = true; redraw(true); return end
     if code == "shift" then
-      local jetzt = sys.millis()
-      if kb.shift == 1 and jetzt - (kb.shift_t or 0) < 600 then kb.shift = 2
+      local now = sys.millis()
+      if kb.shift == 1 and now - (kb.shift_t or 0) < 600 then kb.shift = 2
       elseif kb.shift > 0 then kb.shift = 0
       else kb.shift = 1 end
-      kb.shift_t = jetzt
-      neu_zeichnen(true)
+      kb.shift_t = now
+      redraw(true)
       return
     end
     if code == "\b" then
-      if lang_druck then kb.text = "" else kb.text = weg(kb.text) end
+      if long_press then kb.text = "" else kb.text = backspace_char(kb.text) end
       kb.note = nil
-      neu_zeichnen()
+      redraw()
       return
     end
     if code == "sym" or code == "sym2" or code == "abc" then
       kb.mode = code
-      neu_zeichnen(true)
+      redraw(true)
       return
     end
-    if code == "lang" and lang_druck and sys.pref_get("ble_hid") == "1" then
-      kb.osk = false; neu_zeichnen(true); return
-    end
-    if code == "lang" then
-      kb.lang = kb.lang == "de" and "en" or "de"
-      sys.pref_set("kb_lang", kb.lang)
-      neu_zeichnen(true)
-      return
-    end
-    tippe(code)
+    type_char(code)
     if kb.mode ~= "abc" and code == " " then kb.mode = "abc" end
-    neu_zeichnen()
+    redraw()
   end
 
-  function E.input(ev)
+  function I.input(ev)
     if ev.type == "key" then
       local k = ev.key or ""
-      -- Bluetooth-Tastatur: die Firmware liefert fertige Zeichen (UTF-8) oder Tastennamen
-      if k == "space" or k == "enter" or k == "backspace" or k == "delete" or k == "tab" or E.ist_zeichen(k) then
+      -- Bluetooth keyboard: firmware delivers UTF-8 characters or key names
+      if k == "space" or k == "enter" or k == "backspace" or k == "delete" or k == "tab" or I.is_char(k) then
         if ev.phase ~= "down" then return true end
-        if k == "space" then anfuegen(" ")
-        elseif k == "tab" then anfuegen("  ")
-        elseif k == "backspace" or k == "delete" then kb.text = weg(kb.text)
+        if k == "space" then append(" ")
+        elseif k == "tab" then append("  ")
+        elseif k == "backspace" or k == "delete" then kb.text = backspace_char(kb.text)
         elseif k == "enter" then
-          if kb.multiline then anfuegen("\n") else schliessen(true); return true end
-        else anfuegen(k) end
+          if kb.multiline then append("\n") else close(true); return true end
+        else append(k) end
         if kb.shift == 1 then kb.shift = 0 end
-        neu_zeichnen()
+        redraw()
         return true
       end
       if k == "left" or k == "right" or k == "esc" then return true end
       if ev.phase ~= "up" then return true end
-      if k == "back" then schliessen(false)
-      elseif k == "ok" then schliessen(true) end
+      if k == "back" then close(false)
+      elseif k == "ok" then close(true) end
       return true
     end
     if ev.type ~= "pointer" or ev.phase ~= "up" then return true end
@@ -310,35 +291,35 @@ do
     local w = sys.screen()
     local sx, sy = ev.x, ev.y
     if ev.points then sx, sy = ev.points[1], ev.points[2] end
-    -- Kopfknöpfe
+    -- Header buttons
     if sy < L.fy then
-      local abw = 140
-      if sx >= w - abw - 8 then schliessen(false); return true end
-      if kb.secret and sx >= w - abw - 16 - 120 then
-        kb.reveal = not kb.reveal; neu_zeichnen(true)
+      local cancel_w = 140
+      if sx >= w - cancel_w - 8 then close(false); return true end
+      if kb.secret and sx >= w - cancel_w - 16 - 120 then
+        kb.reveal = not kb.reveal; redraw(true)
       end
       return true
     end
     for _, k in ipairs(L.keys) do
       if in_box(k, sx, sy) then
-        taste(k.code, ev.gesture == "long")
+        press_key(k.code, ev.gesture == "long")
         return true
       end
     end
     return true
   end
 
-  -- Genau ein Zeichen (auch mehrbytig wie ä oder €), kein Tastenname wie "up" oder "ok"
-  function E.ist_zeichen(k)
+  -- Exactly one UTF-8 character (including multi-byte characters), not a key name like "up" or "ok"
+  function I.is_char(k)
     return type(k) == "string" and k:match("^[\0-\127\194-\244][\128-\191]*$") ~= nil
   end
-  -- Layout setzt seit v2 die Firmware um; bleibt für ältere Apps erhalten
-  function E.hid_zeichen(c) return c end
+  -- Layout mapping is handled by firmware since v2
+  function I.hid_char(c) return c end
 
-  function E.open(o, fn)
+  function I.open(o, fn)
     o = type(o) == "table" and o or {}
     kb = {
-      title = o.title and tostring(o.title) or "Eingabe",
+      title = o.title and tostring(o.title) or "Input",
       text = o.text and tostring(o.text) or "",
       hint = o.hint or o.placeholder,
       max = tonumber(o.max_bytes),
@@ -347,18 +328,18 @@ do
       ok_label = o.ok_label or "OK",
       fn = fn,
       mode = o.mode == "sym" and "sym" or "abc",
-      shift = 0, lang = lang(),
+      shift = 0,
     }
     kb.caps_auto = not kb.secret and not o.no_caps
     if o.numeric then kb.mode = "sym" end
     dirty = true
     return true
   end
-  function E.active() return kb ~= nil end
-  Eingabe = E
+  function I.active() return kb ~= nil end
+  Input = I
 end
 
-ctx.input.text = function(_, o, fn) return Eingabe.open(o, fn) end
-ctx.input.hid_zeichen = function(_, c) return Eingabe.hid_zeichen(c) end
-ctx.input.ist_zeichen = function(_, k) return Eingabe.ist_zeichen(k) end
+ctx.input.text = function(_, o, fn) return Input.open(o, fn) end
+ctx.input.hid_char = function(_, c) return Input.hid_char(c) end
+ctx.input.is_char = function(_, k) return Input.is_char(k) end
 ctx.input.edit = ctx.input.text

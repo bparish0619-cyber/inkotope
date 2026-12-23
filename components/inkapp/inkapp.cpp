@@ -42,9 +42,9 @@ static InkApp *g_self = nullptr;  // NOLINT
 
 using display::TextAlign;
 
-// ---------------------------------------------------------------- Hilfen
+// ---------------------------------------------------------------- Helpers
 
-static inline Color col_(int c) { return c ? display::COLOR_OFF : display::COLOR_ON; }  // 1 = schwarz
+static inline Color col_(int c) { return c ? display::COLOR_OFF : display::COLOR_ON; }  // 1 = black
 
 static uint32_t fnv1a_(const std::string &s) {
   uint32_t h = 2166136261u;
@@ -90,19 +90,19 @@ static void ia_hook(lua_State *L, lua_Debug *) {
   if (s == nullptr)
     return;
   if (s->deadline_ != 0 && (int32_t) (millis() - s->deadline_) > 0)
-    luaL_error(L, "Zeitlimit überschritten (%d s)", (int) ((millis() - s->call_start_) / 1000));
+    luaL_error(L, "Time limit exceeded (%d s)", (int) ((millis() - s->call_start_) / 1000));
   App.feed_wdt();
 }
 
 static int l_traceback(lua_State *L) {
   const char *msg = lua_tostring(L, 1);
   if (msg == nullptr)
-    msg = "Fehler";
+    msg = "Error";
   luaL_traceback(L, L, msg, 1);
   return 1;
 }
 
-// ---------------------------------------------------------------- Zeichnen (Grundfunktionen)
+// ---------------------------------------------------------------- Drawing (primitives)
 
 static display::Display *it_() {
   if (g_self == nullptr)
@@ -131,7 +131,7 @@ void Canvas::hspan(int x, int y, int w, bool on) {
     w = this->w_ - x;
   if (w <= 0)
     return;
-  // Bits laufen zeilenübergreifend (LSB zuerst); Bit gesetzt = schwarz (nicht "on")
+  // Bits span across rows (LSB first); bit set = black (not "on")
   size_t i = (size_t) y * this->w_ + x, e = i + w;
   uint8_t *b = this->buf_;
   while (i < e && (i & 7)) {
@@ -164,7 +164,7 @@ Canvas::~Canvas() {
   free(this->buf_);
 }
 
-// Eine Zeile Weiß bzw. Schwarz als RGB565: geht über den schnellen Blockweg des E-Paper-Treibers
+// One row of white or black as RGB565: uses the fast block path of the e-paper driver
 static const uint8_t *span_row_(bool white) {
   static uint8_t *w = nullptr, *b = nullptr;
   if (w == nullptr) {
@@ -238,7 +238,7 @@ static void fill_rect_(display::Display *it, int x, int y, int w, int h, Color c
     fast_fill(*it, x, y, w, h, c);
 }
 
-// Einrückung einer Rundung in Zeile `row` (0 = oberste Zeile der Rundung)
+// Corner inset at row `row` (0 = top row of the rounded corner)
 static int inset_(int r, int row) {
   if (r <= 0 || row >= r)
     return 0;
@@ -440,7 +440,7 @@ static int l_pattern(lua_State *L) {
 static font::Font *font_at_(lua_State *L, int idx) {
   lua_Integer i = luaL_checkinteger(L, idx);
   if (g_self == nullptr || i < 1 || i > (lua_Integer) g_self->fonts_.size())
-    luaL_error(L, "ungültige Schrift");
+    luaL_error(L, "invalid font");
   return g_self->fonts_[i - 1].font;
 }
 static int l_text(lua_State *L) {
@@ -471,7 +471,7 @@ static int l_unclip(lua_State *L) {
   return 0;
 }
 static int l_screen(lua_State *L) {
-  // immer den echten Bildschirm (mit aktueller Drehung), auch außerhalb von on_draw
+  // always return the real screen (with current rotation), even outside on_draw
   display::Display *d = g_self ? g_self->screen_display() : nullptr;
   int w = 800, h = 480;
   if (d != nullptr) {
@@ -503,7 +503,7 @@ static int l_fonts(lua_State *L) {
   return 1;
 }
 
-// ---------------------------------------------------------------- System (Grundfunktionen)
+// ---------------------------------------------------------------- System (primitives)
 
 static int l_millis(lua_State *L) {
   lua_pushinteger(L, (lua_Integer) millis());
@@ -593,7 +593,7 @@ static int l_source(lua_State *L) {
     p.erase(0, 1);
   auto it = g_self->files_.find(p);
   if (it == g_self->files_.end() && !g_self->sd_dir_.empty()) {
-    // App von der SD-Karte: Datei jetzt nachladen und merken
+    // App from SD card: load file on demand and cache it
     PsString data;
     std::string err;
     if (sd_read(g_self->sd_dir_ + "/" + p, data, 0, 4 * 1024 * 1024, err)) {
@@ -622,10 +622,10 @@ static int l_store_get(lua_State *L) {
     lua_pushnil(L);
   return 1;
 }
-// Geräteweite Einstellungen (z. B. Tastatursprache), für alle Apps gleich
+// Device-wide settings (e.g. keyboard layout), shared across all apps
 static int l_pref_get(lua_State *L) {
   std::string out;
-  if (g_self->store_get(key_('k', "__geraet", luaL_checkstring(L, 1)), out))
+  if (g_self->store_get(key_('k', "__device", luaL_checkstring(L, 1)), out))
     lua_pushlstring(L, out.data(), out.size());
   else
     lua_pushnil(L);
@@ -634,10 +634,10 @@ static int l_pref_get(lua_State *L) {
 static int l_pref_set(lua_State *L) {
   size_t n;
   const char *s = luaL_checklstring(L, 2, &n);
-  lua_pushboolean(L, n <= 512 && g_self->store_set(key_('k', "__geraet", luaL_checkstring(L, 1)), std::string(s, n)));
+  lua_pushboolean(L, n <= 512 && g_self->store_set(key_('k', "__device", luaL_checkstring(L, 1)), std::string(s, n)));
   return 1;
 }
-// Bewegungssensor: einschalten (Ereignis "shake" als Taste) und aktuelle Werte lesen
+// Motion sensor: enable ("shake" event sent as a key) and read current values
 static int l_motion_enable(lua_State *L) {
   g_self->motion_wanted_ = lua_toboolean(L, 1);
   return 0;
@@ -696,7 +696,7 @@ static int l_layer_new(lua_State *L) {
     return 2;
   }
   int id = g_self->next_layer_++;
-  ESP_LOGD(TAG, "Ebene %d: %dx%d", id, w, h);
+  ESP_LOGD(TAG, "Layer %d: %dx%d", id, w, h);
   g_self->layers_[id] = c;
   g_self->layer_bytes_ += bytes;
   lua_pushinteger(L, id);
@@ -729,7 +729,7 @@ static int l_target(lua_State *L) {
   lua_pushboolean(L, c != nullptr);
   return 1;
 }
-// Ebene (Ausschnitt) deckend auf das aktuelle Ziel kopieren, zeilenweise in Läufen gleicher Farbe
+// Copy layer (region) opaquely onto the current target, row by row in same-color runs
 static int l_blit(lua_State *L) {
   Canvas *c = layer_at_(L, 1);
   display::Display *it = it_();
@@ -769,7 +769,7 @@ static int l_launch_arg(lua_State *L) {
     lua_pushlstring(L, a.data(), a.size());
   return 1;
 }
-// shelf_put(pfad, titel, prozent [, ebene]) – Buch fürs Menü-Regal merken (Cover wird kopiert)
+// shelf_put(path, title, pct [, layer]) - store a book for the menu shelf (cover is copied)
 static int l_shelf_put(lua_State *L) {
   Canvas *cover = nullptr;
   if (lua_isinteger(L, 4)) {
@@ -792,7 +792,7 @@ static int l_shelf_remove(lua_State *L) {
   g_self->shelf_remove(luaL_checkstring(L, 1));
   return 0;
 }
-// shelf_list() – Pfade, Titel, Stand, hat_cover
+// shelf_list() - paths, titles, progress, has_cover
 static int l_shelf_list(lua_State *L) {
   lua_newtable(L);
   int i = 0;
@@ -810,7 +810,7 @@ static int l_shelf_list(lua_State *L) {
   }
   return 1;
 }
-// layer_save(ebene, pfad) – Ebene als 1-Bit-BMP auf die SD-Karte (Cover-Zwischenspeicher)
+// layer_save(layer, path) - save layer as 1-bit BMP to the SD card (cover cache)
 static int l_layer_save(lua_State *L) {
   auto it = g_self->layers_.find((int) luaL_checkinteger(L, 1));
   if (it == g_self->layers_.end()) {
@@ -838,7 +838,7 @@ static int l_layer_save(lua_State *L) {
   put16(28, 1);
   put32(34, img);
   put32(46, 2);
-  // Palette: 0 = weiß, 1 = schwarz
+  // Palette: 0 = white, 1 = black
   b[54] = (char) 255; b[55] = (char) 255; b[56] = (char) 255;
   for (int y = 0; y < h; y++) {
     size_t row = off + (size_t) (h - 1 - y) * stride;
@@ -876,7 +876,7 @@ static const luaL_Reg SYS_FUNCS[] = {
     {"shelf_remove", l_shelf_remove}, {"shelf_list", l_shelf_list}, {"layer_save", l_layer_save},
     {nullptr, nullptr}};
 
-// ---------------------------------------------------------------- Speicher (NVS)
+// ---------------------------------------------------------------- Storage (NVS)
 
 #ifdef USE_ESP32
 bool InkApp::store_get(const std::string &key, std::string &out) {
@@ -901,7 +901,7 @@ bool InkApp::store_set(const std::string &key, const std::string &val) {
     e = nvs_commit(h);
   nvs_close(h);
   if (e != ESP_OK)
-    ESP_LOGW(TAG, "Speichern fehlgeschlagen: %s", esp_err_to_name(e));
+    ESP_LOGW(TAG, "Save failed: %s", esp_err_to_name(e));
   return e == ESP_OK;
 }
 bool InkApp::store_del(const std::string &key) {
@@ -932,7 +932,7 @@ bool InkApp::store_set(const std::string &key, const std::string &val) {
 bool InkApp::store_del(const std::string &key) { return host_store_().erase(key) > 0; }
 #endif
 
-// ---------------------------------------------------------------- Netz (eigener Task)
+// ---------------------------------------------------------------- Network (dedicated task)
 
 #ifdef USE_ESP32
 static bool http_(const std::string &url, const std::string &method, const std::string &body,
@@ -1090,7 +1090,7 @@ void InkApp::extend(int ms) {
     this->deadline_ = hard;
 }
 
-// ---------------------------------------------------------------- Komponente
+// ---------------------------------------------------------------- Component
 
 void InkApp::add_builtin(const char *id, const char *name, const char *version, const char *desc, const char *src) {
   AppInfo a;
@@ -1134,7 +1134,7 @@ void InkApp::setup() {
   wifi_boot();
   web_register();
   this->apps_ = this->builtins_;
-  this->catalogue_status_ = "eingebaute Apps";
+  this->catalogue_status_ = "built-in apps";
 #ifdef USE_ESP32
   TaskHandle_t h = nullptr;
   xTaskCreatePinnedToCore(worker_, "inkapp_net", 10240, this, 2, &h, 0);
@@ -1143,9 +1143,9 @@ void InkApp::setup() {
 }
 
 void InkApp::dump_config() {
-  ESP_LOGCONFIG(TAG, "InkApp-Laufzeit (Lua %s)", LUA_RELEASE);
-  ESP_LOGCONFIG(TAG, "  Apps aus Home Assistant: %s", this->base_url_.empty() ? "aus" : this->base_url_.c_str());
-  ESP_LOGCONFIG(TAG, "  Eingebaute Apps: %u, Schriften: %u", (unsigned) this->builtins_.size(),
+  ESP_LOGCONFIG(TAG, "InkApp runtime (Lua %s)", LUA_RELEASE);
+  ESP_LOGCONFIG(TAG, "  Apps from Home Assistant: %s", this->base_url_.empty() ? "off" : this->base_url_.c_str());
+  ESP_LOGCONFIG(TAG, "  Built-in apps: %u, fonts: %u", (unsigned) this->builtins_.size(),
                 (unsigned) this->fonts_.size());
 }
 
@@ -1153,7 +1153,7 @@ void InkApp::refresh_catalogue() {
   if (this->base_url_.empty()) {
     this->apps_ = this->builtins_;
     this->add_sd_apps_(this->apps_);
-    this->catalogue_status_ = "eingebaute Apps";
+    this->catalogue_status_ = "built-in apps";
     return;
   }
   if (this->job_state_.load() != 0) {
@@ -1162,7 +1162,7 @@ void InkApp::refresh_catalogue() {
   }
   this->catalogue_wanted_ = false;
   this->catalogue_loading_ = true;
-  this->catalogue_status_ = "suche Apps in Home Assistant …";
+  this->catalogue_status_ = "searching for apps in Home Assistant...";
   this->job_ = Job{};
   this->job_.kind = 1;
   this->job_.url = this->base_url_ + "apps.json";
@@ -1187,7 +1187,7 @@ bool InkApp::start(const std::string &id) {
         a = &x;
   AppInfo sd_tmp;
   if (a == nullptr && !id.empty() && id[0] == '/') {
-    // SD-Ordner direkt starten (aus dem Dateibrowser)
+    // Launch SD folder directly (from the file browser)
     std::string dir = id;
     while (dir.size() > 1 && dir.back() == '/')
       dir.pop_back();
@@ -1195,7 +1195,7 @@ bool InkApp::start(const std::string &id) {
     a = &sd_tmp;
   }
   if (a == nullptr) {
-    ESP_LOGW(TAG, "App %s unbekannt", id.c_str());
+    ESP_LOGW(TAG, "Unknown app %s", id.c_str());
     return false;
   }
   this->sd_dir_.clear();
@@ -1211,11 +1211,11 @@ bool InkApp::start(const std::string &id) {
     std::string err;
     this->sd_dir_ = a->sd_dir;
     if (!sd_read(a->sd_dir + "/" + a->entry, src, 0, 4 * 1024 * 1024, err)) {
-      this->fail_("Konnte " + a->sd_dir + "/" + a->entry + " nicht von der SD-Karte lesen: " + err);
+      this->fail_("Could not read " + a->sd_dir + "/" + a->entry + " from SD card: " + err);
       return false;
     }
     this->files_[a->entry] = std::move(src);
-    ESP_LOGI(TAG, "%s von der SD-Karte (%s)", a->id.c_str(), a->sd_dir.c_str());
+    ESP_LOGI(TAG, "%s from SD card (%s)", a->id.c_str(), a->sd_dir.c_str());
     this->begin_();
     return true;
   }
@@ -1227,7 +1227,7 @@ bool InkApp::start(const std::string &id) {
     return true;
   }
   if (a->builtin_src == nullptr) {
-    this->fail_("App hat keinen Quelltext");
+    this->fail_("App has no source code");
     return false;
   }
   this->files_[a->entry] = a->builtin_src;
@@ -1237,32 +1237,32 @@ bool InkApp::start(const std::string &id) {
   return true;
 }
 
-static uint32_t g_cpu_vorher = 0;  // NOLINT
-static void cpu_schnell_(bool an) {
+static uint32_t g_cpu_prev = 0;  // NOLINT
+static void cpu_boost_(bool on) {
 #if defined(USE_ARDUINO) && defined(USE_ESP32)
-  if (an) {
-    if (g_cpu_vorher == 0)
-      g_cpu_vorher = getCpuFrequencyMhz();
+  if (on) {
+    if (g_cpu_prev == 0)
+      g_cpu_prev = getCpuFrequencyMhz();
     if (getCpuFrequencyMhz() < 240) {
       setCpuFrequencyMhz(240);
-      ESP_LOGI(TAG, "Takt 240 MHz für die App");
+      ESP_LOGI(TAG, "CPU clock 240 MHz for app");
     }
-  } else if (g_cpu_vorher != 0) {
-    setCpuFrequencyMhz(g_cpu_vorher);
-    ESP_LOGI(TAG, "Takt zurück auf %u MHz", (unsigned) g_cpu_vorher);
-    g_cpu_vorher = 0;
+  } else if (g_cpu_prev != 0) {
+    setCpuFrequencyMhz(g_cpu_prev);
+    ESP_LOGI(TAG, "CPU clock back to %u MHz", (unsigned) g_cpu_prev);
+    g_cpu_prev = 0;
   }
 #endif
 }
 
 void InkApp::begin_() {
   g_self = this;
-  cpu_schnell_(true);
+  cpu_boost_(true);
   this->loading_ = false;
   this->mem_ = 0;
   lua_State *L = lua_newstate(ia_alloc, this);
   if (L == nullptr) {
-    this->fail_("Kein Speicher für Lua");
+    this->fail_("Out of memory for Lua");
     return;
   }
   this->L_ = L;
@@ -1277,7 +1277,7 @@ void InkApp::begin_() {
   lua_setglobal(L, "dofile");
   lua_pushnil(L);
   lua_setglobal(L, "loadfile");
-  // Zufall aus der Hardware
+  // Hardware randomness
   lua_getglobal(L, "math");
   lua_getfield(L, -1, "randomseed");
   lua_pushinteger(L, (lua_Integer) rnd32_());
@@ -1317,11 +1317,11 @@ void InkApp::begin_() {
     lua_pushlstring(L, state.data(), state.size());
   else
     lua_pushnil(L);
-  ESP_LOGI(TAG, "Starte %s %s", this->app_id_.c_str(), this->cur_version_.c_str());
+  ESP_LOGI(TAG, "Starting %s %s", this->app_id_.c_str(), this->cur_version_.c_str());
   if (this->dispatch_("start", 4, 15000, nullptr))
-    ESP_LOGI(TAG, "%s läuft, Lua-Speicher %u kB", this->app_id_.c_str(), (unsigned) (this->mem_ / 1024));
+    ESP_LOGI(TAG, "%s running, Lua memory %u KB", this->app_id_.c_str(), (unsigned) (this->mem_ / 1024));
 #ifdef USE_ESP32
-  ESP_LOGI(TAG, "Frei: intern %u kB, PSRAM %u kB", (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+  ESP_LOGI(TAG, "Free: internal %u KB, PSRAM %u KB", (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 #endif
   this->request_redraw_(true);
@@ -1346,9 +1346,9 @@ bool InkApp::dispatch_(const char *what, int nargs, uint32_t budget, bool *handl
   this->deadline_ = 0;
   if (rc != LUA_OK) {
     const char *m = lua_tostring(L, -1);
-    std::string msg = m ? m : "Fehler";
+    std::string msg = m ? m : "Error";
     if (rc == LUA_ERRMEM)
-      msg = "Zu wenig Speicher";
+      msg = "Out of memory";
     lua_settop(L, base);
     sd_release();
     this->fail_(msg);
@@ -1360,7 +1360,7 @@ bool InkApp::dispatch_(const char *what, int nargs, uint32_t budget, bool *handl
   int64_t nd = lua_tointeger(L, base + 5);
   bool q = lua_toboolean(L, base + 6);
   lua_settop(L, base);
-  sd_release();  // Karte nach jedem App-Aufruf abmelden (geteilter Bus mit dem Display)
+  sd_release();  // release card after every app call (shared bus with the display)
   this->next_deadline_ = nd;
   if (handled != nullptr)
     *handled = h;
@@ -1379,7 +1379,7 @@ void InkApp::close_() {
   this->mem_ = 0;
   this->next_deadline_ = -1;
   this->files_.clear();
-  cpu_schnell_(false);
+  cpu_boost_(false);
   this->target_ = nullptr;
   for (auto &l : this->layers_)
     delete l.second;
@@ -1392,9 +1392,9 @@ void InkApp::fail_(const std::string &msg) {
   ESP_LOGE(TAG, "%s: %s", this->app_id_.c_str(), msg.c_str());
   this->close_();
   this->loading_ = false;
-  this->error_ = msg.size() > 700 ? msg.substr(0, 700) + " …" : msg;
+  this->error_ = msg.size() > 700 ? msg.substr(0, 700) + " ..." : msg;
   if (this->error_.empty())
-    this->error_ = "Unbekannter Fehler";
+    this->error_ = "Unknown error";
   this->request_redraw_(false);
 }
 
@@ -1416,7 +1416,7 @@ void InkApp::finish_() {
   std::string back = this->return_to_;
   this->stop();
   if (!back.empty()) {
-    // aus einer anderen App gestartet (z. B. SD-Karte): dorthin zurück
+    // launched from another app (e.g. SD card): return to it
     this->start(back);
     this->request_redraw_(true);
     return;
@@ -1428,9 +1428,9 @@ void InkApp::finish_() {
 std::string InkApp::sd_status() { return sd_status_text(); }
 InkApp *inkapp_current() { return g_self; }
 
-// ---------------------------------------------------------------- Bücherregal
+// ---------------------------------------------------------------- Bookshelf
 
-static const char *const SHELF_KEY = "regal";
+static const char *const SHELF_KEY = "shelf";
 void InkApp::shelf_save_() {
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
@@ -1442,7 +1442,7 @@ void InkApp::shelf_save_() {
   }
   std::string out;
   serializeJson(doc, out);
-  static std::string last;  // NOLINT  nur bei Änderung in den Flash schreiben
+  static std::string last;  // NOLINT  only write to flash when changed
   if (out == last)
     return;
   last = out;
@@ -1464,7 +1464,7 @@ void InkApp::shelf_load_() {
       this->shelf_.push_back(b);
   }
 }
-// Cover fürs Menü-Regal aus dem Zwischenspeicher der SD-App (/.sticky/cover/<hash>.bmp)
+// Covers for menu shelf from the SD app cache (/.sticky/cover/<hash>.bmp)
 void InkApp::shelf_covers_load_() {
   bool any = false;
   for (auto &b : this->shelf_)
@@ -1488,7 +1488,7 @@ void InkApp::shelf_covers_load_() {
     }
   }
   sd_release();
-  ESP_LOGI(TAG, "Bücherregal: %u Bücher, %d Cover geladen", (unsigned) this->shelf_.size(), n);
+  ESP_LOGI(TAG, "Bookshelf: %u books, %d covers loaded", (unsigned) this->shelf_.size(), n);
 }
 
 void InkApp::shelf_put(const std::string &path, const std::string &title, int pct, Canvas *cover) {
@@ -1510,7 +1510,7 @@ void InkApp::shelf_put(const std::string &path, const std::string &title, int pc
     item.cover = cover;
   }
   this->shelf_.insert(this->shelf_.begin(), item);
-  ESP_LOGD(TAG, "Regal: %s (%u Einträge)", path.c_str(), (unsigned) this->shelf_.size());
+  ESP_LOGD(TAG, "Shelf: %s (%u entries)", path.c_str(), (unsigned) this->shelf_.size());
   while (this->shelf_.size() > 10) {
     delete this->shelf_.back().cover;
     this->shelf_.pop_back();
@@ -1537,7 +1537,7 @@ void InkApp::draw_cover(display::Display &it, int idx, int x, int y, int w, int 
       it.draw_pixel_at(ox + i, oy + j, (c->black(i, j) != invert) ? display::COLOR_OFF : display::COLOR_ON);
 }
 
-// Ordner einer SD-App lesen: manifest.json (InkApp-Format) ist optional
+// Read folder of an SD app: manifest.json (InkApp format) is optional
 bool sd_app_info_(const std::string &dir, AppInfo &a) {
   std::string name = dir.substr(dir.rfind('/') + 1);
   a.id = "sd:" + name;
@@ -1564,7 +1564,7 @@ bool sd_app_info_(const std::string &dir, AppInfo &a) {
   return sd_exists(dir + "/" + a.entry);
 }
 
-// Apps auf der SD-Karte: /apps/<ordner>/index.lua, optional manifest.json
+// Apps on the SD card: /apps/<folder>/index.lua, optional manifest.json
 void InkApp::add_sd_apps_(std::vector<AppInfo> &list) {
   std::vector<SdEntry> dirs;
   std::string err;
@@ -1580,13 +1580,13 @@ void InkApp::add_sd_apps_(std::vector<AppInfo> &list) {
     AppInfo a;
     if (!sd_app_info_(dir, a))
       continue;
-    a.desc = a.desc.empty() ? std::string("von der SD-Karte") : a.desc;
+    a.desc = a.desc.empty() ? std::string("from SD card") : a.desc;
     a.files = {a.entry};
     list.push_back(a);
     n++;
   }
   if (n)
-    ESP_LOGI(TAG, "%d App(s) auf der SD-Karte", n);
+    ESP_LOGI(TAG, "%d app(s) on SD card", n);
   sd_release();
 }
 
@@ -1599,8 +1599,8 @@ void InkApp::job_done_() {
     std::vector<AppInfo> list = this->builtins_;
     int remote = 0;
     if (!j.err.empty() || j.status != 200) {
-      this->catalogue_status_ = j.err.empty() ? "keine Apps in Home Assistant (HTTP " + std::to_string(j.status) + ")"
-                                              : "Home Assistant nicht erreichbar";
+      this->catalogue_status_ = j.err.empty() ? "no apps in Home Assistant (HTTP " + std::to_string(j.status) + ")"
+                                              : "Home Assistant unreachable";
     } else {
       JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(j.resp.data()), j.resp.size());
       JsonVariant root = doc.as<JsonVariant>();
@@ -1636,7 +1636,7 @@ void InkApp::job_done_() {
           list.push_back(a);
         remote++;
       }
-      this->catalogue_status_ = remote ? std::to_string(remote) + " aus Home Assistant" : "keine Apps in apps.json";
+      this->catalogue_status_ = remote ? std::to_string(remote) + " from Home Assistant" : "no apps in apps.json";
     }
     this->add_sd_apps_(list);
     this->apps_ = list;
@@ -1646,11 +1646,11 @@ void InkApp::job_done_() {
   }
   if (j.kind == 2) {
     if (this->pending_id_ != this->app_id_)
-      return;  // inzwischen abgebrochen
+      return;  // canceled in the meantime
     this->pending_id_.clear();
     if (j.err.empty()) {
       this->files_ = std::move(j.out);
-      ESP_LOGI(TAG, "%s aus Home Assistant geladen (%u Dateien)", this->app_id_.c_str(), (unsigned) this->files_.size());
+      ESP_LOGI(TAG, "%s loaded from Home Assistant (%u files)", this->app_id_.c_str(), (unsigned) this->files_.size());
       this->begin_();
       return;
     }
@@ -1659,7 +1659,7 @@ void InkApp::job_done_() {
       if (b.id == this->app_id_)
         src = b.builtin_src;
     if (src != nullptr) {
-      ESP_LOGW(TAG, "%s: Laden aus Home Assistant fehlgeschlagen (%s), nehme eingebaute Version", this->app_id_.c_str(),
+      ESP_LOGW(TAG, "%s: loading from Home Assistant failed (%s), using built-in version", this->app_id_.c_str(),
                j.err.c_str());
       this->files_.clear();
       this->files_["index.lua"] = src;
@@ -1667,7 +1667,7 @@ void InkApp::job_done_() {
       this->begin_();
       return;
     }
-    this->fail_("Konnte die App nicht aus Home Assistant laden: " + j.err);
+    this->fail_("Could not load the app from Home Assistant: " + j.err);
     return;
   }
   if (j.kind == 3 && this->L_ != nullptr) {
@@ -1734,7 +1734,7 @@ void InkApp::loop() {
   }
 }
 
-// ---------------------------------------------------------------- Eingaben
+// ---------------------------------------------------------------- Input
 
 static void push_event_(lua_State *L, const char *type, const char *k1, const char *v1, const char *k2,
                         const char *v2) {
@@ -1782,11 +1782,11 @@ std::string InkApp::local_ip() const { return wifi_ip(); }
 const std::string &InkApp::web_last() const { return sd_web_last(); }
 std::string InkApp::pref_get(const std::string &k) {
   std::string out;
-  if (!this->store_get(key_('k', "__geraet", k), out))
+  if (!this->store_get(key_('k', "__device", k), out))
     out.clear();
   return out;
 }
-bool InkApp::pref_set(const std::string &k, const std::string &v) { return this->store_set(key_('k', "__geraet", k), v); }
+bool InkApp::pref_set(const std::string &k, const std::string &v) { return this->store_set(key_('k', "__device", k), v); }
 void InkApp::ha_link(const std::string &entity, const std::string &attr, std::function<void(const std::string &)> set) {
   ::esphome::inkapp::ha_link(entity, attr, std::move(set));
 }
@@ -1827,7 +1827,7 @@ void InkApp::back() {
     this->finish_();
 }
 
-// ---------------------------------------------------------------- Anzeige
+// ---------------------------------------------------------------- Display
 
 font::Font *InkApp::font_near_(int px, bool bold) {
   font::Font *best = nullptr;
@@ -1854,7 +1854,7 @@ void InkApp::draw_message_(display::Display &it, const std::string &title, const
   int y = h / 4;
   it.print(w / 2, y, ft, display::COLOR_OFF, TextAlign::TOP_CENTER, title.c_str());
   y += ft->get_height() + 24;
-  // Text umbrechen
+  // Wrap text
   std::vector<std::string> lines;
   std::string cur, word;
   auto width = [&](const std::string &s) {
@@ -1896,7 +1896,7 @@ void InkApp::draw_message_(display::Display &it, const std::string &title, const
     y += lh;
   }
   it.print(w / 2, h - 40, fs, display::COLOR_OFF, TextAlign::BOTTOM_CENTER,
-           "Antippen oder OK lang = zurück zur App-Liste");
+           "Tap or hold OK = back to app list");
 }
 
 void InkApp::draw(display::Display &it) {
@@ -1907,16 +1907,16 @@ void InkApp::draw(display::Display &it) {
     this->dispatch_("draw", 0, 6000, nullptr);
     uint32_t dt = millis() - t0;
     if (dt > 400)
-      ESP_LOGI(TAG, "%s: Zeichnen dauerte %u ms", this->app_id_.c_str(), (unsigned) dt);
-    this->want_redraw_ = false;  // gerade gezeichnet
+      ESP_LOGI(TAG, "%s: draw took %u ms", this->app_id_.c_str(), (unsigned) dt);
+    this->want_redraw_ = false;  // just drawn
     this->want_full_ = false;
   }
   this->it_ = nullptr;
   if (this->L_ == nullptr) {
     if (this->loading_)
-      this->draw_message_(it, this->cur_name_, "wird aus Home Assistant geladen …");
+      this->draw_message_(it, this->cur_name_, "loading from Home Assistant...");
     else if (!this->error_.empty())
-      this->draw_message_(it, this->cur_name_ + " ist abgestürzt", this->error_);
+      this->draw_message_(it, this->cur_name_ + " crashed", this->error_);
   }
 }
 

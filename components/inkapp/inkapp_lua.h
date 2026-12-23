@@ -14,7 +14,7 @@ extern "C" {
 #define luaconf_h
 
 #include <limits.h>
-/* Sticky: manche C++-Umgebungen liefern LLONG_MAX nicht über <limits.h> */
+/* Sticky: some C++ environments do not provide LLONG_MAX via <limits.h> */
 #if !defined(LLONG_MAX) && defined(__LONG_LONG_MAX__)
 #define LLONG_MAX __LONG_LONG_MAX__
 #define LLONG_MIN (-LLONG_MAX - 1LL)

@@ -1,4 +1,4 @@
-// SD-Karte (FAT über SPI am Display-Bus), Dateizugriff und ZIP/Inflate für die InkApp-Laufzeit.
+// SD card (FAT over SPI on the shared display bus), file access, and ZIP/Inflate for the InkApp runtime.
 #include "inkapp_sd.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -30,16 +30,15 @@ static const char *const TAG = "inkapp.sd";
 #ifdef USE_ESP32
 static const char *const SD_ROOT = "/sd";
 static sdmmc_card_t *g_card = nullptr;  // NOLINT
-static const gpio_num_t SD_CS = GPIO_NUM_8;     // Chip-Select der Karte
-static const gpio_num_t SD_POWER = GPIO_NUM_10; // Versorgung des Kartenslots (high = an)
+static const gpio_num_t SD_CS = GPIO_NUM_8;     // Card chip select
+static const gpio_num_t SD_POWER = GPIO_NUM_10; // Card slot power (high = on)
 static bool g_need_reset = false;               // NOLINT
-// Takt: am geteilten Bus mit dem Display gab es bei 10 und 20 MHz Bitfehler, also vorsichtig
-// anfangen und nach jedem Übertragungsfehler weiter halbieren (bis 1 MHz)
+// Clock: bit errors occurred on the shared display bus at 10 and 20 MHz, so start conservatively
+// and keep halving after each transfer error (down to 1 MHz)
 static int g_freq_khz = 10000;                  // NOLINT
 
-// Nach dem Abmelden lässt der SDSPI-Treiber CS offen (Eingang ohne Pull-up). Dann liest eine
-// gerade eingesteckte Karte den Display-Verkehr als Befehle mit und hängt sich auf.
-// Deshalb CS selbst wieder fest auf high legen.
+// After unmounting, the SDSPI driver leaves CS floating (input without pull-up). A newly inserted
+// card then interprets display traffic as commands and hangs. Force CS firmly high ourselves.
 static void cs_high_() {
   gpio_config_t c{};
   c.pin_bit_mask = 1ULL << SD_CS;
@@ -49,12 +48,12 @@ static void cs_high_() {
   gpio_set_level(SD_CS, 1);
 }
 
-// Karte kurz stromlos machen. Die Intenso-Karte (Controller "asdfg") lässt sich nach dem Abmelden
-// nicht wieder anmelden (CMD0/CMD8 ohne Antwort, 0x107/0x108) und liest direkt nach dem Einschalten
-// den ersten Sektor falsch. Darum vor jedem Einbinden: Strom aus, Strom an, Karte hochfahren lassen.
-// CS ist währenddessen low, sonst speist der Pull-up die stromlose Karte über ihren CS-Pin.
+// Briefly power-cycle the card. The Intenso card (controller "asdfg") cannot re-initialize after
+// unmounting (CMD0/CMD8 no response, 0x107/0x108) and misreads the first sector right after power-on.
+// So before every mount: power off, power on, let the card settle.
+// Keep CS low during power-off so the pull-up does not back-power the card via its CS pin.
 static void power_cycle_(uint32_t off_ms, uint32_t settle_ms) {
-  ESP_LOGD(TAG, "Kartenslot aus und wieder an");
+  ESP_LOGD(TAG, "Power-cycling card slot");
   gpio_set_level(SD_CS, 0);
   gpio_set_level(SD_POWER, 0);
   delay(off_ms);
@@ -74,17 +73,17 @@ static std::string host_root_() {
 static bool g_mounted = false;                 // NOLINT
 static uint32_t g_last_try = 0;                // NOLINT
 static bool g_tried = false;                   // NOLINT
-static std::string g_status = "noch nicht geprüft";  // NOLINT
-static uint32_t g_gen = 0;                     // NOLINT  zählt Kartenwechsel
-static uint32_t g_serial = 0;                  // NOLINT  Seriennummer der zuletzt gesehenen Karte
+static std::string g_status = "not checked yet";  // NOLINT
+static uint32_t g_gen = 0;                     // NOLINT  counts card swaps
+static uint32_t g_serial = 0;                  // NOLINT  serial number of last seen card
 static bool g_removed = false;                 // NOLINT
 static uint32_t g_last_check = 0;              // NOLINT
 
 static void sd_lost_();
 
-// Das E-Paper (BUSY = GPIO18, high = es schaltet gerade die Pixel) zieht beim Umschalten Strom
-// aus derselben 3,3-V-Schiene. Seeed liest die Karte deshalb nie während eines Refreshs –
-// wir warten auch, bis das Display fertig ist (höchstens 6 s).
+// The e-paper panel (BUSY = GPIO18, high = actively driving pixels) draws current from the same
+// 3.3 V rail during refresh. Seeed therefore never reads the card during a refresh - wait until
+// the display finishes as well (at most 2 s here).
 static bool panel_busy_() {
 #ifdef USE_ESP32
   return gpio_get_level(GPIO_NUM_18) == 1;
@@ -100,10 +99,10 @@ static void wait_panel_() {
     delay(5);
     App.feed_wdt();
   }
-  delay(20);  // Spannung erholen lassen
+  delay(20);  // let supply voltage recover
 }
 
-// Steckt die Karte noch? (SPI: Statusabfrage CMD13, kostet unter 1 ms)
+// Is the card still inserted? (SPI: status check CMD13, takes < 1 ms)
 static bool card_alive_() {
 #ifdef USE_ESP32
   return g_card != nullptr && sdmmc_get_status(g_card) == ESP_OK;
@@ -119,31 +118,28 @@ static void fmt_gb_(char *b, size_t n, uint64_t bytes) {
     snprintf(b, n, "%.0f GB", gb);
   else
     snprintf(b, n, "%.1f GB", gb);
-  for (char *p = b; *p; p++)
-    if (*p == '.')
-      *p = ',';
 }
 
 static void update_status_() {
   if (!g_mounted)
     return;
 #ifdef USE_ESP32
-  // Kartengröße statt freiem Platz: den freien Platz zu ermitteln kann bei großen Karten den ganzen
-  // FAT lesen (Sekunden, Watchdog) – das sparen wir uns
+  // Card capacity instead of free space: computing free space on large cards can scan the entire
+  // FAT table (seconds, watchdog risk) - skip that.
   if (g_card != nullptr) {
     char a[24];
     fmt_gb_(a, sizeof(a), (uint64_t) g_card->csd.capacity * g_card->csd.sector_size);
-    g_status = std::string("bereit · ") + a;
+    g_status = std::string("ready · ") + a;
   } else {
-    g_status = "bereit";
+    g_status = "ready";
   }
 #else
-  g_status = "bereit (Testordner)";
+  g_status = "ready (test folder)";
 #endif
 }
 
-// Kartenschalter im Slot: GPIO11 ist low, wenn eine Karte steckt (Pull-up intern, auf der Platine fehlt er).
-// Gefunden bei Sticky OS und Markus Staubs Sticky-Firmware (beide MIT).
+// Card-detect switch in the slot: GPIO11 is low when a card is inserted (internal pull-up, missing on PCB).
+// Found in Sticky OS and Markus Staub's Sticky firmware (both MIT).
 static bool card_in_() {
 #ifdef USE_ESP32
   static bool init = false;
@@ -165,7 +161,7 @@ static bool card_in_() {
 bool sd_ready(bool force) {
   if (!card_in_()) {
     if (g_mounted) {
-      ESP_LOGI(TAG, "SD-Karte herausgenommen");
+      ESP_LOGI(TAG, "SD card removed");
 #ifdef USE_ESP32
       if (g_card != nullptr)
         esp_vfs_fat_sdcard_unmount(SD_ROOT, g_card);
@@ -176,21 +172,21 @@ bool sd_ready(bool force) {
     }
     g_mounted = false;
     g_tried = false;
-    g_status = "keine Karte";
+    g_status = "no card";
     return false;
   }
   wait_panel_();
   if (g_mounted) {
-    // Karte gezogen oder getauscht? Höchstens alle 1,5 s nachsehen
+    // Card pulled or swapped? Check at most every 1.5 s
     if (!force && millis() - g_last_check < 1500)
       return true;
     g_last_check = millis();
     if (card_alive_())
       return true;
-    ESP_LOGW(TAG, "SD-Karte entfernt");
+    ESP_LOGW(TAG, "SD card lost");
     sd_lost_();
     g_removed = true;
-    force = true;  // gleich neu versuchen (neue Karte?)
+    force = true;  // retry right away (new card?)
   }
   if (g_tried && !force && millis() - g_last_try < 5000)
     return false;
@@ -199,9 +195,9 @@ bool sd_ready(bool force) {
 #ifdef USE_ESP32
   uint32_t t0 = millis();
   sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SPI2_HOST;  // derselbe Bus wie das Display (ESPHome hat ihn schon eingerichtet)
+  host.slot = SPI2_HOST;  // same bus as the display (already initialized by ESPHome)
   host.max_freq_khz = g_freq_khz;
-  gpio_set_pull_mode(GPIO_NUM_12, GPIO_PULLUP_ONLY);  // MISO der Karte (DO) braucht einen Pull-up
+  gpio_set_pull_mode(GPIO_NUM_12, GPIO_PULLUP_ONLY);  // card MISO (DO) needs a pull-up
   sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
   slot.gpio_cs = GPIO_NUM_8;
   slot.host_id = SPI2_HOST;
@@ -209,25 +205,25 @@ bool sd_ready(bool force) {
   mc.format_if_mount_failed = false;
   mc.max_files = 4;
   mc.allocation_unit_size = 16 * 1024;
-  // Immer frisch starten: Strom aus/an, dann einbinden. Klappt das nicht, länger stromlos und
-  // länger hochfahren lassen; beim dritten Mal zusätzlich langsamer takten.
+  // Always start fresh: power cycle, then mount. If that fails, keep power off longer and
+  // settle longer; on the third attempt also reduce clock speed.
   static const uint32_t OFF[3] = {120, 300, 600};
   static const uint32_t SETTLE[3] = {80, 250, 500};
   esp_err_t e = ESP_FAIL;
-  int versuch = 0;
-  for (; versuch < 3; versuch++) {
-    if (versuch == 2)
+  int attempt = 0;
+  for (; attempt < 3; attempt++) {
+    if (attempt == 2)
       host.max_freq_khz = 2500;
     cs_high_();
-    power_cycle_(OFF[versuch], SETTLE[versuch]);
+    power_cycle_(OFF[attempt], SETTLE[attempt]);
     g_card = nullptr;
     e = esp_vfs_fat_sdspi_mount(SD_ROOT, &host, &slot, &mc, &g_card);
     if (e == ESP_OK)
       break;
     g_card = nullptr;
-    ESP_LOGW(TAG, "Einbinden, Versuch %d: %s", versuch + 1, esp_err_to_name(e));
-    // ganz ohne Antwort und schon beim zweiten Mal: da steckt wohl wirklich keine Karte
-    if (versuch == 1 && e == ESP_ERR_TIMEOUT)
+    ESP_LOGW(TAG, "Mount attempt %d: %s", attempt + 1, esp_err_to_name(e));
+    // No response at all even on the second try: likely no card present
+    if (attempt == 1 && e == ESP_ERR_TIMEOUT)
       break;
   }
   if (e != ESP_OK) {
@@ -235,24 +231,24 @@ bool sd_ready(bool force) {
     cs_high_();
     g_need_reset = true;
     if (e == ESP_FAIL)
-      g_status = "nicht lesbar (FAT32?)";
+      g_status = "unreadable (FAT32?)";
     else if (e == ESP_ERR_TIMEOUT || e == ESP_ERR_INVALID_RESPONSE || e == ESP_ERR_NOT_FOUND)
-      g_status = "keine Karte";
+      g_status = "no card";
     else
-      g_status = std::string("Fehler ") + esp_err_to_name(e);
-    ESP_LOGW(TAG, "SD-Karte nicht eingehängt: %s (%s)", esp_err_to_name(e), g_status.c_str());
+      g_status = std::string("error ") + esp_err_to_name(e);
+    ESP_LOGW(TAG, "SD card not mounted: %s (%s)", esp_err_to_name(e), g_status.c_str());
     return false;
   }
   g_need_reset = false;
-  if (versuch > 0)
-    ESP_LOGI(TAG, "SD-Karte eingehängt im %d. Versuch (%u ms)", versuch + 1, (unsigned) (millis() - t0));
-  ESP_LOGD(TAG, "SD-Karte eingehängt: %s, %d kHz", g_card->cid.name, g_card->real_freq_khz);
-  ESP_LOGD(TAG, "Karte %s, %llu MB", g_card->cid.name,
+  if (attempt > 0)
+    ESP_LOGI(TAG, "SD card mounted on attempt %d (%u ms)", attempt + 1, (unsigned) (millis() - t0));
+  ESP_LOGD(TAG, "SD card mounted: %s, %d kHz", g_card->cid.name, g_card->real_freq_khz);
+  ESP_LOGD(TAG, "Card %s, %llu MB", g_card->cid.name,
            (unsigned long long) ((uint64_t) g_card->csd.capacity * g_card->csd.sector_size / (1024 * 1024)));
 #else
   struct stat st {};
   if (stat(host_root_().c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-    g_status = "keine Karte";
+    g_status = "no card";
     return false;
   }
 #endif
@@ -262,23 +258,23 @@ bool sd_ready(bool force) {
 #else
   uint32_t serial = 1;
 #endif
-  bool neu = serial != g_serial || g_removed || g_gen == 0;
-  if (neu)
+  bool is_new = serial != g_serial || g_removed || g_gen == 0;
+  if (is_new)
     g_gen++;
   g_serial = serial;
   g_removed = false;
   g_last_check = millis();
-  // freien Platz nur einmal je Karte ermitteln (kann den ganzen FAT durchlesen – Sekunden)
-  if (neu) {
+  // Query status only once per card (scanning free space across FAT could take seconds)
+  if (is_new) {
     update_status_();
 #ifdef USE_ESP32
-    ESP_LOGI(TAG, "SD-Karte eingehängt: %s, %d kHz, %s", g_card->cid.name, g_card->real_freq_khz, g_status.c_str());
+    ESP_LOGI(TAG, "SD card mounted: %s, %d kHz, %s", g_card->cid.name, g_card->real_freq_khz, g_status.c_str());
 #endif
   }
   return true;
 }
 
-// nach einem Fehler: Karte vielleicht gezogen – beim nächsten Zugriff neu einhängen
+// After an error: card may have been pulled - remount on next access
 static void sd_lost_() {  // NOLINT
 #ifdef USE_ESP32
   if (g_card != nullptr) {
@@ -286,7 +282,7 @@ static void sd_lost_() {  // NOLINT
     g_card = nullptr;
     if (g_freq_khz > 2500) {
       g_freq_khz = std::max(2500, g_freq_khz / 2);
-      ESP_LOGW(TAG, "Übertragungsfehler: SD-Takt jetzt %d kHz", g_freq_khz);
+      ESP_LOGW(TAG, "Transfer error: SD clock now %d kHz", g_freq_khz);
     }
   }
   cs_high_();
@@ -294,13 +290,13 @@ static void sd_lost_() {  // NOLINT
 #endif
   g_mounted = false;
   g_tried = false;
-  g_status = "keine Karte";
+  g_status = "no card";
 }
 
-// Nach jedem App-Aufruf abmelden: zwischen zwei Zugriffen spricht das Display auf demselben Bus,
-// danach liefert die Karte ohne frische Anmeldung bei manchen Sektoren falsche Daten (wie bei Seeed:
-// einbinden, lesen, abmelden, erst dann das Display auffrischen).
-static bool g_hold = false;  // laufender Upload: Karte eingehängt lassen
+// Unmount after each app call: between accesses the display uses the same bus, and without a fresh
+// mount the card can return corrupted sectors (same pattern as Seeed: mount, read, unmount, then
+// refresh the display).
+static bool g_hold = false;  // active upload/download: keep card mounted
 void sd_release() {
   if (!g_mounted || g_hold)
     return;
@@ -320,8 +316,8 @@ bool sd_zip_read(const std::string &rel, uint32_t off, uint16_t method, uint32_t
 
 
 
-// Die Karte liest per DMA. In den PSRAM darf sie nicht direkt schreiben (der Cache sieht dann
-// alte Daten: "data CRC failed"), also immer über einen kleinen Puffer im internen RAM.
+// The card reads via DMA and cannot write directly into PSRAM (the cache sees stale data:
+// "data CRC failed"), so always stage through a small buffer in internal RAM.
 static char *dma_buf_() {
   static char *b = nullptr;
   if (b == nullptr) {
@@ -366,29 +362,29 @@ static size_t fwrite_safe_(const char *src, size_t n, FILE *f) {
   return put;
 }
 
-// Datei öffnen; bei anderen Fehlern als "gibt es nicht" Karte neu einbinden und noch einmal
+// Open file; for errors other than "not found", remount the card and retry once
 static FILE *open_(const std::string &abs, const char *mode, std::string &err) {
   FILE *f = fopen(abs.c_str(), mode);
   if (f != nullptr)
     return f;
   int e = errno;
-  ESP_LOGW(TAG, "fopen(%s, %s) fehlgeschlagen: errno %d (%s), Pfadlänge %u", abs.c_str(), mode, e, strerror(e),
+  ESP_LOGW(TAG, "fopen(%s, %s) failed: errno %d (%s), path length %u", abs.c_str(), mode, e, strerror(e),
            (unsigned) abs.size());
   struct stat st {};
   bool exists = stat(abs.c_str(), &st) == 0;
   if (e != ENOENT || exists) {
     if (e == ENOENT)
-      ESP_LOGW(TAG, "Datei ist im Verzeichnis, lässt sich aber nicht öffnen – Karte neu einbinden");
+      ESP_LOGW(TAG, "File exists in directory but cannot be opened - remounting card");
     sd_lost_();
     if (sd_ready(true)) {
       f = fopen(abs.c_str(), mode);
       if (f != nullptr)
         return f;
       e = errno;
-      ESP_LOGW(TAG, "zweiter Versuch: errno %d (%s)", e, strerror(e));
+      ESP_LOGW(TAG, "second attempt: errno %d (%s)", e, strerror(e));
     }
   }
-  err = e == ENOENT ? "nicht gefunden" : std::string("nicht lesbar: ") + strerror(e) + " (" + std::to_string(e) + ")";
+  err = e == ENOENT ? "not found" : std::string("unreadable: ") + strerror(e) + " (" + std::to_string(e) + ")";
   return nullptr;
 }
 
@@ -396,7 +392,7 @@ const std::string &sd_status_text() { return g_status; }
 
 bool sd_path(const std::string &rel, std::string &abs) {
   std::string p;
-  // normalisieren: "/" trennt, keine "..", doppelte Striche weg
+  // Normalize: "/" separator, no "..", collapse duplicate slashes
   size_t i = 0;
   std::vector<std::string> parts;
   while (i <= rel.size()) {
@@ -439,12 +435,12 @@ bool sd_list(const std::string &rel, std::vector<SdEntry> &out, std::string &err
     return false;
   }
   if (!sd_path(rel, abs)) {
-    err = "ungültiger Pfad";
+    err = "invalid path";
     return false;
   }
   DIR *d = opendir(abs.c_str());
   if (d == nullptr) {
-    err = errno == ENOENT ? "nicht gefunden" : "Ordner nicht lesbar";
+    err = errno == ENOENT ? "not found" : "folder not readable";
     if (errno == EIO)
       sd_lost_();
     return false;
@@ -474,7 +470,7 @@ bool sd_list(const std::string &rel, std::vector<SdEntry> &out, std::string &err
   return true;
 }
 
-// Lesen in Stücken über einen DMA-fähigen Puffer im internen RAM
+// Read in chunks through a DMA-capable buffer in internal RAM
 static bool sd_read_once_(const std::string &rel, PsString &out, size_t off, size_t max, std::string &err) {
   std::string abs;
   if (!sd_ready()) {
@@ -482,7 +478,7 @@ static bool sd_read_once_(const std::string &rel, PsString &out, size_t off, siz
     return false;
   }
   if (!sd_path(rel, abs)) {
-    err = "ungültiger Pfad";
+    err = "invalid path";
     return false;
   }
   FILE *f = open_(abs, "rb", err);
@@ -490,14 +486,14 @@ static bool sd_read_once_(const std::string &rel, PsString &out, size_t off, siz
     return false;
   if (off > 0 && fseek(f, (long) off, SEEK_SET) != 0) {
     fclose(f);
-    err = "Lesefehler";
+    err = "read error";
     return false;
   }
   const size_t CH = 4096;
   char *buf = dma_buf_();
   if (buf == nullptr) {
     fclose(f);
-    err = "kein Speicher";
+    err = "out of memory";
     return false;
   }
   bool ok = true;
@@ -510,7 +506,7 @@ static bool sd_read_once_(const std::string &rel, PsString &out, size_t off, siz
     if (n < want) {
       if (ferror(f)) {
         ok = false;
-        err = "Lesefehler";
+        err = "read error";
       }
       break;
     }
@@ -523,14 +519,14 @@ static bool sd_read_once_(const std::string &rel, PsString &out, size_t off, siz
   return ok;
 }
 
-// Lesen mit einem zweiten Versuch nach einem Übertragungsfehler (Karte neu eingebunden)
+// Read with a second attempt after a transfer error (card remounted)
 bool sd_read(const std::string &rel, PsString &out, size_t off, size_t max, std::string &err) {
   size_t before = out.size();
   if (sd_read_once_(rel, out, off, max, err))
     return true;
-  if (err != "Lesefehler" || !sd_ready(true))
+  if (err != "read error" || !sd_ready(true))
     return false;
-  ESP_LOGW(TAG, "Lesefehler bei %s, zweiter Versuch", rel.c_str());
+  ESP_LOGW(TAG, "Read error on %s, second attempt", rel.c_str());
   out.resize(before);
   err.clear();
   return sd_read_once_(rel, out, off, max, err);
@@ -543,7 +539,7 @@ static bool sd_write_(const std::string &rel, const char *data, size_t n, bool a
     return false;
   }
   if (!sd_path(rel, abs)) {
-    err = "ungültiger Pfad";
+    err = "invalid path";
     return false;
   }
   FILE *f = open_(abs, append ? "ab" : "wb", err);
@@ -555,7 +551,7 @@ static bool sd_write_(const std::string &rel, const char *data, size_t n, bool a
     size_t w = std::min<size_t>(4096, n - pos);
     if (fwrite_safe_(data + pos, w, f) != w) {
       ok = false;
-      err = "Schreibfehler (Karte voll?)";
+      err = "write error (card full?)";
       break;
     }
     pos += w;
@@ -563,7 +559,7 @@ static bool sd_write_(const std::string &rel, const char *data, size_t n, bool a
   }
   if (fclose(f) != 0 && ok) {
     ok = false;
-    err = "Schreibfehler";
+    err = "write error";
   }
   update_status_();
   return ok;
@@ -580,7 +576,7 @@ bool sd_write_file(const std::string &rel, const char *data, size_t n, std::stri
     struct stat st {};
     std::string dir = abs.substr(0, slash);
     if (stat(dir.c_str(), &st) != 0) {
-      // Ordner anlegen (Schritt für Schritt)
+      // Create folders step by step
       for (size_t i = 1; i <= dir.size(); i++)
         if (i == dir.size() || dir[i] == '/')
           mkdir(dir.substr(0, i).c_str(), 0775);
@@ -593,7 +589,7 @@ static bool mkdirs_(const std::string &abs) {
   std::string root;
   sd_path("/", root);
   if (abs.size() <= root.size())
-    return true;  // Kartenwurzel gibt es immer (stat() darauf geht bei FAT nicht)
+    return true;  // card root always exists (stat() fails on FAT root)
   struct stat st {};
   if (stat(abs.c_str(), &st) == 0)
     return S_ISDIR(st.st_mode);
@@ -606,7 +602,7 @@ static bool mkdirs_(const std::string &abs) {
   return mkdir(abs.c_str(), 0775) == 0 || errno == EEXIST;
 }
 
-// ---------------------------------------------------------------- Inflate (RFC 1951, nach "puff")
+// ---------------------------------------------------------------- Inflate (RFC 1951, based on "puff")
 
 namespace {
 struct Inf {
@@ -805,7 +801,7 @@ int dynamic_(Inf *s) {
 }
 }  // namespace
 
-// liefert die Anzahl der erzeugten Bytes oder -1
+// returns the number of output bytes produced, or -1
 static long inflate_raw_(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen) {
   Inf s{};
   s.in = in;
@@ -878,7 +874,7 @@ static bool zip_dir_(const std::string &rel, std::vector<ZipEntry> &out, std::st
   long size = 0;
   if (!file_size_(f, size) || size < 22) {
     fclose(f);
-    err = "kein ZIP";
+    err = "not a ZIP";
     return false;
   }
   long tail = std::min<long>(size, 65536 + 22);
@@ -887,7 +883,7 @@ static bool zip_dir_(const std::string &rel, std::vector<ZipEntry> &out, std::st
   fseek(f, size - tail, SEEK_SET);
   if (fread_safe_(&t[0], tail, f) != (size_t) tail) {
     fclose(f);
-    err = "Lesefehler";
+    err = "read error";
     return false;
   }
   const uint8_t *b = reinterpret_cast<const uint8_t *>(t.data());
@@ -903,8 +899,8 @@ static bool zip_dir_(const std::string &rel, std::vector<ZipEntry> &out, std::st
     size_t hn = fread(head, 1, 4, f);
     fclose(f);
     char hx[48];
-    snprintf(hx, sizeof(hx), "kein ZIP (Anfang %02X %02X %02X %02X, %ld Bytes)", head[0], head[1], head[2], head[3], size);
-    err = hn == 4 ? hx : "kein ZIP";
+    snprintf(hx, sizeof(hx), "not a ZIP (head %02X %02X %02X %02X, %ld bytes)", head[0], head[1], head[2], head[3], size);
+    err = hn == 4 ? hx : "not a ZIP";
     ESP_LOGW(TAG, "%s: %s", rel.c_str(), err.c_str());
     return false;
   }
@@ -912,7 +908,7 @@ static bool zip_dir_(const std::string &rel, std::vector<ZipEntry> &out, std::st
   uint32_t cdsize = le32_(b + eocd + 12), cdoff = le32_(b + eocd + 16);
   if ((long) cdoff + (long) cdsize > size || cdsize > 4 * 1024 * 1024) {
     fclose(f);
-    err = "ZIP beschädigt";
+    err = "corrupted ZIP";
     return false;
   }
   PsString cd;
@@ -921,7 +917,7 @@ static bool zip_dir_(const std::string &rel, std::vector<ZipEntry> &out, std::st
   size_t got = fread_safe_(&cd[0], cdsize, f);
   fclose(f);
   if (got != cdsize) {
-    err = "Lesefehler";
+    err = "read error";
     return false;
   }
   const uint8_t *p = reinterpret_cast<const uint8_t *>(cd.data());
@@ -953,7 +949,7 @@ static bool zip_read_(const std::string &rel, uint32_t off, uint16_t method, uin
     return false;
   }
   if (size > 8 * 1024 * 1024 || csize > 8 * 1024 * 1024) {
-    err = "Eintrag zu groß";
+    err = "entry too large";
     return false;
   }
   FILE *f = open_(abs, "rb", err);
@@ -962,7 +958,7 @@ static bool zip_read_(const std::string &rel, uint32_t off, uint16_t method, uin
   uint8_t h[30];
   if (fseek(f, off, SEEK_SET) != 0 || fread(h, 1, 30, f) != 30 || le32_(h) != 0x04034b50) {
     fclose(f);
-    err = "ZIP beschädigt";
+    err = "corrupted ZIP";
     return false;
   }
   fseek(f, off + 30 + le16_(h + 26) + le16_(h + 28), SEEK_SET);
@@ -978,34 +974,34 @@ static bool zip_read_(const std::string &rel, uint32_t off, uint16_t method, uin
   }
   fclose(f);
   if (got != csize) {
-    err = "Lesefehler";
+    err = "read error";
     return false;
   }
   if (method == 0) {
     out = std::move(comp);
     if (crc != 0 && crc32_(reinterpret_cast<const uint8_t *>(out.data()), out.size()) != crc) {
-      err = "Prüfsumme falsch";
+      err = "checksum mismatch";
       out.clear();
       return false;
     }
     return true;
   }
   if (method != 8) {
-    err = "ZIP-Verfahren nicht unterstützt";
+    err = "unsupported ZIP method";
     return false;
   }
   out.resize(size);
   long n = inflate_raw_(reinterpret_cast<const uint8_t *>(comp.data()), csize,
                         reinterpret_cast<uint8_t *>(&out[0]), size);
   if (n < 0) {
-    err = "Entpacken fehlgeschlagen";
+    err = "decompress failed";
     out.clear();
     return false;
   }
   out.resize(n);
   if (crc != 0 && crc32_(reinterpret_cast<const uint8_t *>(out.data()), out.size()) != crc) {
-    ESP_LOGW(TAG, "ZIP-Eintrag in %s: Prüfsumme falsch", rel.c_str());
-    err = "Prüfsumme falsch";
+    ESP_LOGW(TAG, "ZIP entry in %s: checksum mismatch", rel.c_str());
+    err = "checksum mismatch";
     out.clear();
     return false;
   }
@@ -1016,9 +1012,9 @@ bool sd_zip_read(const std::string &rel, uint32_t off, uint16_t method, uint32_t
                  PsString &out, std::string &err) {
   if (zip_read_(rel, off, method, csize, size, crc, out, err))
     return true;
-  if (err == "nicht gefunden" || err == "Eintrag zu groß" || err == "ZIP-Verfahren nicht unterstützt")
+  if (err == "not found" || err == "entry too large" || err == "unsupported ZIP method")
     return false;
-  ESP_LOGW(TAG, "ZIP-Eintrag aus %s: %s, zweiter Versuch", rel.c_str(), err.c_str());
+  ESP_LOGW(TAG, "ZIP entry from %s: %s, second attempt", rel.c_str(), err.c_str());
   sd_lost_();
   out.clear();
   err.clear();
@@ -1038,7 +1034,7 @@ Canvas *sd_load_cover(const std::string &rel) {
   bool top = h < 0;
   if (top)
     h = -h;
-  // Palette: Eintrag 1 schwarz?
+  // Palette: is entry 1 black?
   bool one_black = p[54 + 4] < 128;
   size_t stride = (((size_t) w + 31) / 32) * 4;
   if (off + stride * h > b.size())
@@ -1075,10 +1071,10 @@ static int l_panel_busy(lua_State *L) {
 }
 static int l_sd_status(lua_State *L) {
   bool force = lua_toboolean(L, 1);
-  // Nachsehen nur, wenn das Display gerade nicht umschaltet (sonst Stand von eben)
+  // Only probe when the display is not currently refreshing (otherwise return last state)
   bool ok;
   if (!force && panel_busy_())
-    ok = g_gen > 0 && g_status != "keine Karte";  // Stand von eben
+    ok = g_gen > 0 && g_status != "no card";  // last known state
   else
     ok = sd_ready(force);
   lua_pushboolean(L, ok);
@@ -1114,10 +1110,10 @@ static int l_fs_stat(lua_State *L) {
   if (!sd_ready())
     return fail_(L, g_status);
   if (!sd_path(luaL_checkstring(L, 1), abs))
-    return fail_(L, "ungültiger Pfad");
+    return fail_(L, "invalid path");
   struct stat st {};
   if (stat(abs.c_str(), &st) != 0)
-    return fail_(L, "nicht gefunden");
+    return fail_(L, "not found");
   lua_createtable(L, 0, 2);
   lua_pushboolean(L, S_ISDIR(st.st_mode));
   lua_setfield(L, -2, "dir");
@@ -1128,35 +1124,35 @@ static int l_fs_stat(lua_State *L) {
   return 1;
 }
 
-// Datei oder Ordner (rekursiv) kopieren; Ziel darf nicht im Quellordner liegen
-static bool copy_any_(const std::string &a, const std::string &b, int tiefe, std::string &err) {
+// Copy file or folder recursively; destination must not be inside the source folder
+static bool copy_any_(const std::string &a, const std::string &b, int depth, std::string &err) {
   struct stat st {};
   if (stat(a.c_str(), &st) != 0) {
-    err = "nicht gefunden";
+    err = "not found";
     return false;
   }
   if (S_ISDIR(st.st_mode)) {
-    if (tiefe > 8) {
-      err = "zu tief verschachtelt";
+    if (depth > 8) {
+      err = "nested too deeply";
       return false;
     }
     if (b.compare(0, a.size() + 1, a + "/") == 0) {
-      err = "Ziel liegt im Ordner selbst";
+      err = "destination is inside the folder itself";
       return false;
     }
     mkdir(b.c_str(), 0775);
     DIR *d = opendir(a.c_str());
     if (d == nullptr) {
-      err = "Ordner nicht lesbar";
+      err = "folder not readable";
       return false;
     }
-    std::vector<std::string> namen;
+    std::vector<std::string> names;
     while (struct dirent *e = readdir(d))
       if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
-        namen.push_back(e->d_name);
+        names.push_back(e->d_name);
     closedir(d);
-    for (auto &n : namen)
-      if (!copy_any_(a + "/" + n, b + "/" + n, tiefe + 1, err))
+    for (auto &n : names)
+      if (!copy_any_(a + "/" + n, b + "/" + n, depth + 1, err))
         return false;
     return true;
   }
@@ -1175,7 +1171,7 @@ static bool copy_any_(const std::string &a, const std::string &b, int tiefe, std
   size_t n;
   while (ok && (n = fread_safe_(buf, 16 * 1024, in)) > 0) {
     if (fwrite_safe_(buf, n, out) != n) {
-      err = "Schreibfehler (Karte voll?)";
+      err = "write error (card full?)";
       ok = false;
     }
     App.feed_wdt();
@@ -1187,18 +1183,18 @@ static bool copy_any_(const std::string &a, const std::string &b, int tiefe, std
   return ok;
 }
 
-// sys.fs_copy(von, nach) -> true | nil, Meldung
+// sys.fs_copy(from, to) -> true | nil, message
 static int l_fs_copy(lua_State *L) {
   std::string a, b, err;
   if (!sd_ready())
     return fail_(L, g_status);
   if (!sd_path(luaL_checkstring(L, 1), a) || !sd_path(luaL_checkstring(L, 2), b) || a.size() <= 3)
-    return fail_(L, "ungültiger Pfad");
+    return fail_(L, "invalid path");
   if (a == b)
-    return fail_(L, "Quelle und Ziel sind gleich");
+    return fail_(L, "source and destination are identical");
   struct stat st {};
   if (stat(b.c_str(), &st) == 0)
-    return fail_(L, "Ziel gibt es schon");
+    return fail_(L, "destination already exists");
   if (!copy_any_(a, b, 0, err))
     return fail_(L, err);
   update_status_();
@@ -1211,7 +1207,7 @@ static int l_fs_read(lua_State *L) {
   lua_Integer off = luaL_optinteger(L, 2, 0);
   lua_Integer len = luaL_optinteger(L, 3, 2 * 1024 * 1024);
   if (off < 0 || len < 0)
-    return fail_(L, "ungültiger Bereich");
+    return fail_(L, "invalid range");
   if (len > 4 * 1024 * 1024)
     len = 4 * 1024 * 1024;
   PsString out;
@@ -1238,13 +1234,13 @@ static int l_fs_remove(lua_State *L) {
   if (!sd_ready())
     return fail_(L, g_status);
   if (!sd_path(luaL_checkstring(L, 1), abs) || abs.size() <= 3)
-    return fail_(L, "ungültiger Pfad");
+    return fail_(L, "invalid path");
   struct stat st {};
   if (stat(abs.c_str(), &st) != 0)
-    return fail_(L, "nicht gefunden");
+    return fail_(L, "not found");
   int r = S_ISDIR(st.st_mode) ? rmdir(abs.c_str()) : unlink(abs.c_str());
   if (r != 0)
-    return fail_(L, S_ISDIR(st.st_mode) ? "Ordner nicht leer" : "nicht löschbar");
+    return fail_(L, S_ISDIR(st.st_mode) ? "folder not empty" : "cannot delete");
   update_status_();
   lua_pushboolean(L, true);
   return 1;
@@ -1255,9 +1251,9 @@ static int l_fs_mkdir(lua_State *L) {
   if (!sd_ready())
     return fail_(L, g_status);
   if (!sd_path(luaL_checkstring(L, 1), abs))
-    return fail_(L, "ungültiger Pfad");
+    return fail_(L, "invalid path");
   if (!mkdirs_(abs))
-    return fail_(L, "Ordner nicht anlegbar");
+    return fail_(L, "cannot create folder");
   lua_pushboolean(L, true);
   return 1;
 }
@@ -1267,9 +1263,9 @@ static int l_fs_rename(lua_State *L) {
   if (!sd_ready())
     return fail_(L, g_status);
   if (!sd_path(luaL_checkstring(L, 1), a) || !sd_path(luaL_checkstring(L, 2), b))
-    return fail_(L, "ungültiger Pfad");
+    return fail_(L, "invalid path");
   if (rename(a.c_str(), b.c_str()) != 0)
-    return fail_(L, "Umbenennen fehlgeschlagen");
+    return fail_(L, "rename failed");
   lua_pushboolean(L, true);
   return 1;
 }
@@ -1279,9 +1275,9 @@ static int l_zip_list(lua_State *L) {
   std::string err;
   const char *p = luaL_checkstring(L, 1);
   if (!zip_dir_(p, v, err)) {
-    if (err == "nicht gefunden" || err.rfind("kein ZIP", 0) == 0)
+    if (err == "not found" || err.rfind("not a ZIP", 0) == 0)
       return fail_(L, err);
-    ESP_LOGW(TAG, "ZIP-Verzeichnis von %s: %s, zweiter Versuch", p, err.c_str());
+    ESP_LOGW(TAG, "ZIP directory of %s: %s, second attempt", p, err.c_str());
     sd_lost_();
     v.clear();
     err.clear();
@@ -1319,9 +1315,9 @@ static int l_zip_read(lua_State *L) {
   PsString out;
   std::string err;
   if (!zip_read_(p, off, method, csize, size, crc, out, err)) {
-    if (err == "nicht gefunden" || err == "Eintrag zu groß" || err == "ZIP-Verfahren nicht unterstützt")
+    if (err == "not found" || err == "entry too large" || err == "unsupported ZIP method")
       return fail_(L, err);
-    ESP_LOGW(TAG, "ZIP-Eintrag aus %s: %s, zweiter Versuch", p, err.c_str());
+    ESP_LOGW(TAG, "ZIP entry from %s: %s, second attempt", p, err.c_str());
     sd_lost_();
     out.clear();
     err.clear();
@@ -1342,7 +1338,7 @@ void sd_register(lua_State *L) {
 }
 
 
-// ------------------------------------------------------------------ Aufträge der Datei-Weboberfläche
+// ------------------------------------------------------------------ File web UI jobs
 static SdJob *volatile g_job = nullptr;
 
 bool sd_job_submit(SdJob *j) {
@@ -1370,36 +1366,36 @@ static std::string json_str_(const std::string &s) {
   return o + "\"";
 }
 
-static bool rm_rf_(const std::string &abs, int tiefe) {
+static bool rm_rf_(const std::string &abs, int depth) {
   struct stat st {};
   if (stat(abs.c_str(), &st) != 0)
     return false;
   if (!S_ISDIR(st.st_mode))
     return unlink(abs.c_str()) == 0;
-  if (tiefe > 6)
+  if (depth > 6)
     return false;
   DIR *d = opendir(abs.c_str());
   if (d != nullptr) {
-    std::vector<std::string> namen;
+    std::vector<std::string> names;
     while (struct dirent *e = readdir(d)) {
       if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
-        namen.push_back(e->d_name);
+        names.push_back(e->d_name);
     }
     closedir(d);
-    for (auto &n : namen) {
+    for (auto &n : names) {
       App.feed_wdt();
-      rm_rf_(abs + "/" + n, tiefe + 1);
+      rm_rf_(abs + "/" + n, depth + 1);
     }
   }
   return rmdir(abs.c_str()) == 0;
 }
 
-// ZIP mit App (manifest.json + Startdatei, sonst index.lua) nach /apps/<name>/ entpacken
+// Extract ZIP containing an app (manifest.json + entry file, or index.lua) into /apps/<name>/
 static bool install_zip_(const std::string &rel, std::string &msg) {
   std::vector<ZipEntry> ents;
   std::string err;
   if (!zip_dir_(rel, ents, err)) {
-    msg = "kein ZIP: " + err;
+    msg = "not a ZIP: " + err;
     return false;
   }
   std::string prefix, app_id;
@@ -1417,7 +1413,7 @@ static bool install_zip_(const std::string &rel, std::string &msg) {
     std::string id, entry = "index.lua";
     if (zip_read_(rel, e.off, e.method, e.csize, e.size, e.crc, mj, err)) {
       std::string m(mj.data(), mj.size());
-      auto feld = [&](const char *k) -> std::string {
+      auto field = [&](const char *k) -> std::string {
         size_t a = m.find(std::string("\"") + k + "\"");
         if (a == std::string::npos) return "";
         a = m.find(':', a);
@@ -1427,8 +1423,8 @@ static bool install_zip_(const std::string &rel, std::string &msg) {
         size_t b = m.find('"', a + 1);
         return b == std::string::npos ? "" : m.substr(a + 1, b - a - 1);
       };
-      if (!feld("entry").empty()) entry = feld("entry");
-      id = feld("app_id");
+      if (!field("entry").empty()) entry = field("entry");
+      id = field("app_id");
     }
     bool has_entry = false;
     for (auto &x : ents)
@@ -1452,7 +1448,7 @@ static bool install_zip_(const std::string &rel, std::string &msg) {
     }
   }
   if (!found) {
-    msg = "keine App im Archiv (manifest.json oder index.lua fehlt)";
+    msg = "no app in archive (manifest.json or index.lua missing)";
     return false;
   }
   std::string name = app_id;
@@ -1473,79 +1469,79 @@ static bool install_zip_(const std::string &rel, std::string &msg) {
       continue;
     PsString data;
     if (!zip_read_(rel, e.off, e.method, e.csize, e.size, e.crc, data, err)) {
-      msg = "Fehler bei " + r + ": " + err;
+      msg = "error reading " + r + ": " + err;
       return false;
     }
     std::string target = dest + "/" + r, abs;
     if (sd_path(target.substr(0, target.find_last_of('/')), abs))
       mkdirs_(abs);
     if (!sd_write_file(target, data.data(), data.size(), err)) {
-      msg = "Schreibfehler bei " + r + ": " + err;
+      msg = "write error for " + r + ": " + err;
       return false;
     }
     files++;
     App.feed_wdt();
   }
-  msg = "App „" + name + "“ installiert (" + std::to_string(files) + " Dateien)";
+  msg = "App \"" + name + "\" installed (" + std::to_string(files) + " files)";
   return true;
 }
 
-// To-Do-Liste kam per Browser: ist sie an die Uhr geheftet, den Text dort gleich mitziehen
-static void todo_pin_aus_datei_(const std::string &text) {
+// To-do list arrived via browser: if it is pinned to the clock, update the pinned text too
+static void todo_pin_from_file_(const std::string &text) {
   InkApp *a = inkapp_current();
-  if (a == nullptr || a->pref_get("uhr_pin_art") != "todo")
+  if (a == nullptr || a->pref_get("clock_pin_kind") != "todo")
     return;
   std::string pin = "To-Do";
-  int offen = 0;
+  int open_count = 0;
   size_t p = 0;
   while (p <= text.size()) {
     size_t e = text.find('\n', p);
-    std::string z = text.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    std::string line = text.substr(p, e == std::string::npos ? std::string::npos : e - p);
     p = (e == std::string::npos) ? text.size() + 1 : e + 1;
-    z.erase(std::remove(z.begin(), z.end(), '\r'), z.end());
-    size_t b = z.find_first_not_of(" \t");
+    line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
+    size_t b = line.find_first_not_of(" \t");
     if (b == std::string::npos) continue;
-    z = z.substr(b);
-    bool fertig = false;
-    if (z.size() >= 3 && z[0] == '[' && z[2] == ']') {
-      fertig = (z[1] == 'x' || z[1] == 'X');
-      z = z.substr(3);
-      b = z.find_first_not_of(" \t");
-      z = b == std::string::npos ? "" : z.substr(b);
+    line = line.substr(b);
+    bool done = false;
+    if (line.size() >= 3 && line[0] == '[' && line[2] == ']') {
+      done = (line[1] == 'x' || line[1] == 'X');
+      line = line.substr(3);
+      b = line.find_first_not_of(" \t");
+      line = b == std::string::npos ? "" : line.substr(b);
     }
-    if (z.empty() || fertig) continue;
-    pin += "\n\xE2\x80\xA2 " + z;   // •
-    offen++;
+    if (line.empty() || done) continue;
+    pin += "\n\xE2\x80\xA2 " + line;   // •
+    open_count++;
   }
-  if (offen == 0) pin += "\nAlles erledigt";
+  if (open_count == 0) pin += "\nAll done";
   if (pin.size() > 500) {
     pin.resize(500);
     while (!pin.empty() && ((unsigned char) pin.back() & 0xC0) == 0x80) pin.pop_back();
     if (!pin.empty() && ((unsigned char) pin.back() & 0xC0) == 0xC0) pin.pop_back();
   }
-  a->pref_set("uhr_pin", pin);
+  a->pref_set("clock_pin", pin);
 }
 
-static uint32_t g_hold_seit = 0;
+static uint32_t g_hold_since = 0;
 static std::string g_web_last;
 const std::string &sd_web_last() { return g_web_last; }
-static void web_merken_(const SdJob *j, bool ok, const std::string &msg) {
-  static const char *const was[] = {"", "", "hochgeladen", "gelöscht", "Ordner angelegt", "verschoben", "kopiert", ""};
+static void web_record_(const SdJob *j, bool ok, const std::string &msg) {
+  static const char *const actions[] = {"", "", "uploaded", "deleted", "folder created", "moved", "copied", ""};
   if (j->kind < 2 || j->kind > 6)
     return;
   std::string n = j->path.substr(j->path.find_last_of('/') + 1);
-  g_web_last = n + (ok ? std::string(" ") + was[j->kind] : " – " + msg);
-  if (ok && j->kind == 2 && msg.find("installiert") != std::string::npos)
+  g_web_last = n + (ok ? std::string(" ") + actions[j->kind] : " - " + msg);
+  if (ok && j->kind == 2 && msg.find("installed") != std::string::npos)
     g_web_last = msg;
-}  // Download: Karte zwischen den Stücken eingehängt lassen
+}  // Download: keep card mounted between chunks
 
-static void job_fertig_(SdJob *j, bool ok, const std::string &msg, bool halten = false) {
-  web_merken_(j, ok, msg);
+static void job_done_(SdJob *j, bool ok, const std::string &msg, bool hold = false) {
+  web_record_(j, ok, msg);
   j->ok = ok;
   j->msg = msg;
-  g_hold = halten;
-  g_hold_seit = millis();
-  if (!halten)
+  g_hold = hold;
+  g_hold_since = millis();
+  if (!hold)
     sd_release();
   g_job = nullptr;
   j->done = true;
@@ -1554,8 +1550,8 @@ static void job_fertig_(SdJob *j, bool ok, const std::string &msg, bool halten =
 void sd_job_step() {
   SdJob *j = g_job;
   if (j == nullptr) {
-    // abgebrochener Download: Karte nach 8 s ohne nächstes Stück wieder freigeben
-    if (g_hold && millis() - g_hold_seit > 8000) {
+    // Aborted download: release card after 8 s with no next chunk
+    if (g_hold && millis() - g_hold_since > 8000) {
       g_hold = false;
       sd_release();
     }
@@ -1565,19 +1561,19 @@ void sd_job_step() {
   if (j->kind != 2 || j->fp == nullptr) {
     if (!sd_ready(true)) {
       if (j->fp) { fclose((FILE *) j->fp); j->fp = nullptr; }
-      job_fertig_(j, false, g_status);
+      job_done_(j, false, g_status);
       return;
     }
   }
   if (!sd_path(j->path, abs)) {
-    job_fertig_(j, false, "ungültiger Pfad");
+    job_done_(j, false, "invalid path");
     return;
   }
   switch (j->kind) {
     case 1: {
       std::vector<SdEntry> v;
       if (!sd_list(j->path, v, err)) {
-        job_fertig_(j, false, err);
+        job_done_(j, false, err);
         return;
       }
       std::sort(v.begin(), v.end(), [](const SdEntry &a, const SdEntry &b) {
@@ -1585,63 +1581,63 @@ void sd_job_step() {
         return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
       });
       std::string o = "{\"ok\":true,\"dir\":" + json_str_(j->path) + ",\"status\":" + json_str_(g_status) + ",\"items\":[";
-      bool erst = true;
+      bool first = true;
       for (auto &e : v) {
-        if (!e.name.empty() && e.name[0] == '.') continue;  // .sticky und Co. ausblenden
-        if (!erst) o += ",";
-        erst = false;
+        if (!e.name.empty() && e.name[0] == '.') continue;  // hide .sticky and other dotfiles
+        if (!first) o += ",";
+        first = false;
         o += "{\"n\":" + json_str_(e.name) + ",\"d\":" + (e.dir ? "1" : "0") + ",\"s\":" + std::to_string(e.size) + "}";
       }
       o += "]}";
-      job_fertig_(j, true, o);
+      job_done_(j, true, o);
       return;
     }
     case 3: {
       if (abs.size() <= 4) {
-        job_fertig_(j, false, "die Wurzel bleibt");
+        job_done_(j, false, "cannot delete root");
         return;
       }
       bool ok = rm_rf_(abs, 0);
       update_status_();
-      job_fertig_(j, ok, ok ? "gelöscht" : "nicht löschbar");
+      job_done_(j, ok, ok ? "deleted" : "cannot delete");
       return;
     }
     case 4: {
       bool ok = mkdirs_(abs);
-      job_fertig_(j, ok, ok ? "Ordner angelegt" : "Ordner nicht anlegbar");
+      job_done_(j, ok, ok ? "folder created" : "cannot create folder");
       return;
     }
     case 5:
     case 6: {
-      std::string ziel;
-      if (!sd_path(j->to, ziel) || ziel.size() <= 4) {
-        job_fertig_(j, false, "ungültiges Ziel");
+      std::string dest;
+      if (!sd_path(j->to, dest) || dest.size() <= 4) {
+        job_done_(j, false, "invalid destination");
         return;
       }
       struct stat st {};
-      if (stat(ziel.c_str(), &st) == 0) {
-        job_fertig_(j, false, "Ziel gibt es schon");
+      if (stat(dest.c_str(), &st) == 0) {
+        job_done_(j, false, "destination already exists");
         return;
       }
-      if (ziel.compare(0, abs.size() + 1, abs + "/") == 0) {
-        job_fertig_(j, false, "Ziel liegt im Ordner selbst");
+      if (dest.compare(0, abs.size() + 1, abs + "/") == 0) {
+        job_done_(j, false, "destination is inside the folder itself");
         return;
       }
       bool ok;
       if (j->kind == 5) {
-        ok = rename(abs.c_str(), ziel.c_str()) == 0;
-        if (!ok) err = "nicht verschiebbar";
+        ok = rename(abs.c_str(), dest.c_str()) == 0;
+        if (!ok) err = "cannot move";
       } else {
-        ok = copy_any_(abs, ziel, 0, err);
+        ok = copy_any_(abs, dest, 0, err);
       }
       update_status_();
-      job_fertig_(j, ok, ok ? (j->kind == 5 ? "verschoben" : "kopiert") : err);
+      job_done_(j, ok, ok ? (j->kind == 5 ? "moved" : "copied") : err);
       return;
     }
     case 7: {
       FILE *f = open_(abs, "rb", err);
       if (f == nullptr) {
-        job_fertig_(j, false, err);
+        job_done_(j, false, err);
         return;
       }
       struct stat st {};
@@ -1655,8 +1651,8 @@ void sd_job_step() {
         ok = fread_safe_(&j->data[0], n, f) == n;
       }
       fclose(f);
-      bool weiter = ok && j->off + n < j->total;
-      job_fertig_(j, ok, ok ? "" : "Lesefehler", weiter);
+      bool more = ok && j->off + n < j->total;
+      job_done_(j, ok, ok ? "" : "read error", more);
       return;
     }
     case 2: {
@@ -1666,21 +1662,21 @@ void sd_job_step() {
         mkdirs_(abs.substr(0, abs.find_last_of('/')));
         FILE *f = open_(tmp, "wb", err);
         if (f == nullptr) {
-          job_fertig_(j, false, "nicht schreibbar: " + err);
+          job_done_(j, false, "not writable: " + err);
           return;
         }
         j->fp = f;
         j->pos = 0;
-        ESP_LOGI(TAG, "Upload %s (%u Bytes)", j->path.c_str(), (unsigned) j->data.size());
+        ESP_LOGI(TAG, "Upload %s (%u bytes)", j->path.c_str(), (unsigned) j->data.size());
       }
       FILE *f = (FILE *) j->fp;
-      // je Durchlauf höchstens 64 KB: Anzeige und Touch laufen weiter
+      // At most 64 KB per loop tick so display and touch stay responsive
       size_t n = std::min<size_t>(64 * 1024, j->data.size() - j->pos);
       if (n > 0 && fwrite_safe_(j->data.data() + j->pos, n, f) != n) {
         fclose(f);
         j->fp = nullptr;
         unlink(tmp.c_str());
-        job_fertig_(j, false, "Schreibfehler (Karte voll?)");
+        job_done_(j, false, "write error (card full?)");
         return;
       }
       j->pos += n;
@@ -1691,11 +1687,11 @@ void sd_job_step() {
       unlink(abs.c_str());
       if (rename(tmp.c_str(), abs.c_str()) != 0) {
         unlink(tmp.c_str());
-        job_fertig_(j, false, "Umbenennen fehlgeschlagen");
+        job_done_(j, false, "rename failed");
         return;
       }
       update_status_();
-      std::string msg = "gespeichert";
+      std::string msg = "saved";
       bool ok = true;
       std::string low = j->path;
       for (auto &c : low) c = tolower((unsigned char) c);
@@ -1706,14 +1702,14 @@ void sd_job_step() {
           if (auto *a = inkapp_current()) a->refresh_catalogue();
         }
       }
-      if (low == "/notizen/todos.txt")
-        todo_pin_aus_datei_(std::string(j->data.data(), j->data.size()));
+      if (low == "/notes/todos.txt")
+        todo_pin_from_file_(std::string(j->data.data(), j->data.size()));
       ESP_LOGI(TAG, "Upload %s: %s", j->path.c_str(), msg.c_str());
-      job_fertig_(j, ok, msg);
+      job_done_(j, ok, msg);
       return;
     }
   }
-  job_fertig_(j, false, "unbekannter Auftrag");
+  job_done_(j, false, "unknown job");
 }
 
 }  // namespace inkapp

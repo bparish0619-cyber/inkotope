@@ -1,5 +1,5 @@
-// Bilder von der SD-Karte (JPEG, PNG, BMP) für die InkApp-Laufzeit: einpassen, Graustufen,
-// Floyd-Steinberg auf Schwarzweiß, Ergebnis als Ebene (ctx.layers) für g:image().
+// Images from the SD card (JPEG, PNG, BMP) for the InkApp runtime: fit, grayscale,
+// Floyd-Steinberg dither to black and white, result as a layer (ctx.layers) for g:image().
 #include "inkapp_sd.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -21,7 +21,7 @@
 namespace esphome {
 namespace inkapp {
 
-static const char *const TAG = "inkapp.bild";
+static const char *const TAG = "inkapp.img";
 
 template<class T> static T *ps_alloc_(size_t n) {
 #ifdef USE_ESP32
@@ -34,16 +34,16 @@ template<class T> static T *ps_alloc_(size_t n) {
   return static_cast<T *>(p);
 }
 
-// Sammelt Pixel der Quelle (beliebig groß) gemittelt in das Zielraster
+// Accumulates source pixels (arbitrary size) averaged into the target grid
 struct Sink {
-  int sw{0}, sh{0};    // Quelle (nach Drehung)
-  int rw{0}, rh{0};    // Quelle roh (vor Drehung)
-  int tw{0}, th{0};    // Ziel
+  int sw{0}, sh{0};    // source (after rotation)
+  int rw{0}, rh{0};    // raw source (before rotation)
+  int tw{0}, th{0};    // target
   int orient{1};       // EXIF 1..8
-  bool fill{false};    // true: Ziel ganz bedecken (danach mittig zuschneiden)
-  int ow{0}, oh{0};    // Originalgröße (nach Drehung)
-  // Sparsam: 3 Byte je Zielpixel statt 6 (vorher uint32 + uint16). Bei 800×480 sind das
-  // 768 KB + 384 KB statt 1,5 MB + 768 KB am Stück – wichtig, wenn das PSRAM zerstückelt ist.
+  bool fill{false};    // true: cover target completely (center-crop afterwards)
+  int ow{0}, oh{0};    // original size (after rotation)
+  // Compact: 3 bytes per target pixel instead of 6 (previously uint32 + uint16). At 800x480 that is
+  // 768 KB + 384 KB instead of 1.5 MB + 768 KB contiguous - important when PSRAM is fragmented.
   uint16_t *sum{nullptr};
   uint8_t *cnt{nullptr};
   int *mapx{nullptr}, *mapy{nullptr};
@@ -63,10 +63,10 @@ struct Sink {
     double s = fill ? std::max((double) maxw / sw, (double) maxh / sh)
                     : std::min((double) maxw / sw, (double) maxh / sh);
     if (s > 1.0)
-      s = std::min(s, 4.0);  // kleine Bilder höchstens vierfach vergrößern
+      s = std::min(s, 4.0);  // upscale small images at most 4x
     tw = std::max(1, (int) (sw * s + 0.5));
     th = std::max(1, (int) (sh * s + 0.5));
-    if (fill) {   // beim Füllen darf eine Seite überstehen, aber nicht ausufern
+    if (fill) {   // in fill mode one side may overhang, but do not let it explode
       tw = std::min(tw, maxw * 3);
       th = std::min(th, maxh * 3);
     } else {
@@ -91,12 +91,12 @@ struct Sink {
     free(mapx);
     free(mapy);
   }
-  // Pixel in Rohkoordinaten
+  // Pixel in raw coordinates
   inline void put(int x, int y, uint8_t g) {
     if (x < 0 || y < 0 || x >= rw || y >= rh)
       return;
     int ox = x, oy = y;
-    // alle acht EXIF-Ausrichtungen (2/4/5/7 = gespiegelt, z. B. Selfies)
+    // all eight EXIF orientations (2/4/5/7 = mirrored, e.g. selfies)
     switch (orient) {
       case 2: ox = rw - 1 - x; break;
       case 3: ox = rw - 1 - x; oy = rh - 1 - y; break;
@@ -110,13 +110,13 @@ struct Sink {
     if (ox < 0 || oy < 0 || ox >= sw || oy >= sh)
       return;
     size_t i = (size_t) mapy[oy] * tw + mapx[ox];
-    if (cnt[i] < 255 && sum[i] <= 65535 - 255) {   // bei sehr großen Quellen reicht die Stichprobe
+    if (cnt[i] < 255 && sum[i] <= 65535 - 255) {   // for very large sources a sample suffices
       sum[i] += g;
       cnt[i]++;
     }
   }
-  // Ziel ausfüllen (bei Vergrößerung bleiben Lücken: vom Nachbarn übernehmen).
-  // Ergebnis landet in cnt (kein zusätzlicher Puffer nötig); gibt cnt als Graustufenbild zurück.
+  // Fill target (upscaling leaves gaps: copy from neighbor).
+  // Result goes into cnt (no extra buffer needed); returns cnt as grayscale image.
   uint8_t *finish() {
     const size_t n = (size_t) tw * th;
     for (size_t i = 0; i < n; i++) sum[i] = cnt[i] ? (uint16_t) (sum[i] / cnt[i]) : 0xFFFF;
@@ -157,13 +157,13 @@ static int jpeg_draw_(JPEGDRAW *d) {
 static bool decode_jpeg_(PsString &data, int maxw, int maxh, Sink &sink, std::string &err) {
   void *mem = ps_alloc_<uint8_t>(sizeof(JPEGDEC));
   if (mem == nullptr) {
-    err = "kein Speicher";
+    err = "out of memory";
     return false;
   }
   auto *j = new (mem) JPEGDEC();
   bool ok = false;
   if (!j->openRAM(reinterpret_cast<uint8_t *>(&data[0]), (int) data.size(), jpeg_draw_)) {
-    err = "JPEG nicht lesbar";
+    err = "JPEG unreadable";
   } else {
     int w = j->getWidth(), h = j->getHeight();
     int orient = j->getOrientation();
@@ -171,7 +171,7 @@ static bool decode_jpeg_(PsString &data, int maxw, int maxh, Sink &sink, std::st
       orient = 1;
     bool swap = orient >= 5;
     int fw = swap ? h : w, fh = swap ? w : h;
-    // so stark verkleinern lassen, dass es gerade noch größer als das Ziel bleibt
+    // scale down so it stays just larger than the target
     int opt = 0, div = 1;
     double need = sink.fill ? std::max((double) maxw / fw, (double) maxh / fh)
                             : std::min((double) maxw / fw, (double) maxh / fh);
@@ -183,11 +183,11 @@ static bool decode_jpeg_(PsString &data, int maxw, int maxh, Sink &sink, std::st
     sink.oh = fh;
     j->setPixelType(EIGHT_BIT_GRAYSCALE);
     j->setUserPointer(&sink);
-    ESP_LOGI(TAG, "JPEG %dx%d, Drehung %d, Maßstab 1/%d", w, h, orient, div);
+    ESP_LOGI(TAG, "JPEG %dx%d, orientation %d, scale 1/%d", w, h, orient, div);
     if (!sink.setup((w + div - 1) / div, (h + div - 1) / div, maxw, maxh, orient)) {
-      err = "kein Speicher";
+      err = "out of memory";
     } else if (j->decode(0, 0, opt) != 1) {
-      err = "JPEG-Fehler " + std::to_string(j->getLastError());
+      err = "JPEG error " + std::to_string(j->getLastError());
     } else {
       ok = true;
     }
@@ -207,15 +207,15 @@ struct PngCtx {
   int maxw, maxh;
   bool ok;
   uint32_t n;
-  bool zu_gross{false};
+  bool too_large{false};
   uint32_t w{0}, h{0};
 };
 static void png_init_(pngle_t *p, uint32_t w, uint32_t h) {
   auto *c = static_cast<PngCtx *>(pngle_get_user_data(p));
   c->w = w;
   c->h = h;
-  if ((uint64_t) w * h > 6000000ULL) {   // PNG wird ohne Vorskalierung Pixel für Pixel dekodiert
-    c->zu_gross = true;
+  if ((uint64_t) w * h > 6000000ULL) {   // PNG is decoded pixel by pixel without prescaling
+    c->too_large = true;
     c->ok = false;
     return;
   }
@@ -225,7 +225,7 @@ static void png_draw_(pngle_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h
   auto *c = static_cast<PngCtx *>(pngle_get_user_data(p));
   if (!c->ok)
     return;
-  // Transparenz auf Weiß
+  // Blend transparency onto white
   uint8_t g = lum_(rgba[0], rgba[1], rgba[2]);
   g = (uint8_t) ((g * rgba[3] + 255 * (255 - rgba[3])) / 255);
   for (uint32_t yy = 0; yy < h; yy++)
@@ -238,7 +238,7 @@ static void png_draw_(pngle_t *p, uint32_t x, uint32_t y, uint32_t w, uint32_t h
 static bool decode_png_(PsString &data, int maxw, int maxh, Sink &sink, std::string &err) {
   pngle_t *p = pngle_new();
   if (p == nullptr) {
-    err = "kein Speicher";
+    err = "out of memory";
     return false;
   }
   PngCtx c{&sink, maxw, maxh, false, 0};
@@ -252,23 +252,23 @@ static bool decode_png_(PsString &data, int maxw, int maxh, Sink &sink, std::str
     size_t n = std::min<size_t>(1024, data.size() - pos);
     int r = pngle_feed(p, data.data() + pos, n);
     if (r < 0) {
-      err = std::string("PNG-Fehler: ") + pngle_error(p);
+      err = std::string("PNG error: ") + pngle_error(p);
       ok = false;
       break;
     }
     if (r == 0)
       break;
     pos += r;
-    if (c.zu_gross) {
+    if (c.too_large) {
       char b[120];
-      snprintf(b, sizeof(b), "PNG zu groß (%ux%u). Bitte als JPG speichern oder über die Weboberfläche verkleinert hochladen",
+      snprintf(b, sizeof(b), "PNG too large (%ux%u). Please save as JPG or upload a resized copy via the web UI",
                (unsigned) c.w, (unsigned) c.h);
       err = b;
       ok = false;
       break;
     }
     if (millis() - t_png > 20000) {
-      err = "PNG braucht zu lange (über 20 s) – bitte als JPG speichern";
+      err = "PNG took too long (over 20 s) - please save as JPG";
       ok = false;
       break;
     }
@@ -276,7 +276,7 @@ static bool decode_png_(PsString &data, int maxw, int maxh, Sink &sink, std::str
       App.feed_wdt();
   }
   if (ok && !c.ok) {
-    err = "PNG unvollständig oder zu groß";
+    err = "PNG incomplete or too large";
     ok = false;
   }
   pngle_destroy(p);
@@ -292,7 +292,7 @@ static bool decode_bmp_(PsString &data, int maxw, int maxh, Sink &sink, std::str
   auto u16 = [&](size_t o) { return o + 2 <= n ? (uint32_t) (b[o] | (b[o + 1] << 8)) : 0u; };
   auto u32 = [&](size_t o) { return o + 4 <= n ? (uint32_t) (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | ((uint32_t) b[o + 3] << 24)) : 0u; };
   if (n < 54 || b[0] != 'B' || b[1] != 'M') {
-    err = "kein BMP";
+    err = "not a BMP";
     return false;
   }
   uint32_t off = u32(10), hs = u32(14);
@@ -304,7 +304,7 @@ static bool decode_bmp_(PsString &data, int maxw, int maxh, Sink &sink, std::str
     h = -h;
   if (w <= 0 || h <= 0 || w > 20000 || h > 20000 || (comp != 0 && comp != 3) ||
       (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) {
-    err = "BMP-Format nicht unterstützt (" + std::to_string(bpp) + " Bit)";
+    err = "BMP format not supported (" + std::to_string(bpp) + " bit)";
     return false;
   }
   uint8_t pal[256];
@@ -314,11 +314,11 @@ static bool decode_bmp_(PsString &data, int maxw, int maxh, Sink &sink, std::str
   }
   size_t stride = (((size_t) w * bpp + 31) / 32) * 4;
   if (off + stride * h > n) {
-    err = "BMP unvollständig";
+    err = "BMP incomplete";
     return false;
   }
   if (!sink.setup(w, h, maxw, maxh, 1)) {
-    err = "kein Speicher";
+    err = "out of memory";
     return false;
   }
   for (int y = 0; y < h; y++) {
@@ -345,10 +345,10 @@ static bool decode_bmp_(PsString &data, int maxw, int maxh, Sink &sink, std::str
   return true;
 }
 
-// ---------------------------------------------------------------- Graustufen -> Schwarzweiß
+// ---------------------------------------------------------------- Grayscale -> Black and white
 
 static void dither_(uint8_t *gray, int w, int h, Canvas *c) {
-  // Kontrast strecken (1 %/99 %), damit Fotos auf dem Papier nicht flau werden
+  // Stretch contrast (1%/99%) so photos do not look flat on e-paper
   uint32_t hist[256] = {0};
   size_t total = (size_t) w * h;
   for (size_t i = 0; i < total; i++)
@@ -382,7 +382,7 @@ static void dither_(uint8_t *gray, int w, int h, Canvas *c) {
   }
   for (int y = 0; y < h; y++) {
     memset(err1, 0, (w + 2) * sizeof(int16_t));
-    bool rtl = y & 1;  // Schlangenlinie: weniger Muster
+    bool rtl = y & 1;  // serpentine scan: fewer pattern artifacts
     for (int k = 0; k < w; k++) {
       int x = rtl ? w - 1 - k : k;
       int v = ((int) gray[(size_t) y * w + x] - lo) * 255 / (hi - lo);
@@ -405,7 +405,7 @@ static void dither_(uint8_t *gray, int w, int h, Canvas *c) {
   free(err1);
 }
 
-// ---------------------------------------------------------------- Lua: img_load(pfad, maxw, maxh)
+// ---------------------------------------------------------------- Lua: img_load(path, maxw, maxh)
 
 static int fail_(lua_State *L, const std::string &e) {
   lua_pushnil(L);
@@ -415,9 +415,9 @@ static int fail_(lua_State *L, const std::string &e) {
 
 static int decode_push_(lua_State *L, PsString &data, const std::string &path, int maxw, int maxh, uint32_t t0, bool fill = false);
 
-// Laden und Dekodieren laufen in C++ und können Sekunden dauern. Die Zeit nicht von der
-// Lua-Zeitgrenze abziehen, sonst bricht die App direkt danach mit "Zeitlimit" ab.
-static int gutschreiben_(InkApp *app, uint32_t t0, int r) {
+// Loading and decoding run in C++ and can take seconds. Do not deduct that time from the
+// Lua time budget, otherwise the app aborts right afterward with a timeout error.
+static int credit_time_(InkApp *app, uint32_t t0, int r) {
   if (app != nullptr && app->deadline_ != 0) {
     app->deadline_ += millis() - t0;
     if ((int32_t) (app->deadline_ - (millis() + 2000)) < 0)
@@ -439,16 +439,16 @@ int l_img_load(lua_State *L) {
   std::string err;
   if (!sd_read(path, data, 0, 12 * 1024 * 1024, err)) {
 #ifdef USE_ESP32
-    if (err.find("Speicher") != std::string::npos || err.find("memory") != std::string::npos)
-      err = "Datei zu groß für den freien Speicher (größter Block " +
-            std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024) + " KB) – bitte verkleinert hochladen";
+    if (err.find("memory") != std::string::npos)
+      err = "File too large for free memory (largest block " +
+            std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024) + " KB) - please upload a resized copy";
 #endif
-    return gutschreiben_(app, t0, fail_(L, err));
+    return credit_time_(app, t0, fail_(L, err));
   }
-  return gutschreiben_(app, t0, decode_push_(L, data, path, maxw, maxh, t0, fill));
+  return credit_time_(app, t0, decode_push_(L, data, path, maxw, maxh, t0, fill));
 }
 
-// Bild aus einem ZIP/EPUB: img_zip(pfad, off, method, csize, size, crc, maxw, maxh)
+// Image from a ZIP/EPUB: img_zip(path, off, method, csize, size, crc, maxw, maxh)
 int l_img_zip(lua_State *L) {
   std::string path = luaL_checkstring(L, 1);
   uint32_t off = (uint32_t) luaL_checkinteger(L, 2);
@@ -465,22 +465,22 @@ int l_img_zip(lua_State *L) {
   PsString data;
   std::string err;
   if (!sd_zip_read(path, off, method, csize, size, crc, data, err))
-    return gutschreiben_(app, t0, fail_(L, err));
-  return gutschreiben_(app, t0, decode_push_(L, data, path, maxw, maxh, t0));
+    return credit_time_(app, t0, fail_(L, err));
+  return credit_time_(app, t0, decode_push_(L, data, path, maxw, maxh, t0));
 }
 
 static int decode_push_(lua_State *L, PsString &data, const std::string &path, int maxw, int maxh, uint32_t t0, bool fill) {
   InkApp *app = inkapp_current();
   std::string err;
   if (data.size() < 8)
-    return fail_(L, "Datei leer");
+    return fail_(L, "file is empty");
   const uint8_t *b = reinterpret_cast<const uint8_t *>(data.data());
-  // Bei Speichermangel mit kleinerem Ziel erneut versuchen (100 %, 75 %, 50 %)
-  static const int stufen[] = {100, 75, 50};
+  // Retry with smaller target size on low memory (100%, 75%, 50%)
+  static const int scales[] = {100, 75, 50};
   Sink *sink = nullptr;
   bool ok = false;
-  int cw_fill = maxw, ch_fill = maxh;   // Zielgröße beim Füllen (Ausschnitt)
-  for (int st : stufen) {
+  int cw_fill = maxw, ch_fill = maxh;   // target size for fill mode (crop)
+  for (int st : scales) {
     const int mw = std::max(16, maxw * st / 100), mh = std::max(16, maxh * st / 100);
     delete sink;
     sink = new Sink();
@@ -492,31 +492,31 @@ static int decode_push_(lua_State *L, PsString &data, const std::string &path, i
 #ifdef INKAPP_JPEG
       ok = decode_jpeg_(data, mw, mh, *sink, err);
 #else
-      err = "JPEG wird nicht unterstützt";
+      err = "JPEG not supported";
 #endif
     } else if (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
 #ifdef INKAPP_PNG
       ok = decode_png_(data, mw, mh, *sink, err);
 #else
-      err = "PNG wird nicht unterstützt";
+      err = "PNG not supported";
 #endif
     } else if (b[0] == 'B' && b[1] == 'M') {
       ok = decode_bmp_(data, mw, mh, *sink, err);
     } else {
-      err = "Bildformat unbekannt (JPEG, PNG oder BMP)";
+      err = "unknown image format (JPEG, PNG, or BMP)";
     }
-    if (ok || err != "kein Speicher")
+    if (ok || err != "out of memory")
       break;
-    ESP_LOGW(TAG, "%s: zu wenig Speicher bei %d %%, versuche kleiner", path.c_str(), st);
+    ESP_LOGW(TAG, "%s: insufficient memory at %d%%, trying smaller", path.c_str(), st);
   }
   data.clear();
   data.shrink_to_fit();
   if (!ok) {
     delete sink;
 #ifdef USE_ESP32
-    if (err == "kein Speicher") {
+    if (err == "out of memory") {
       char b2[96];
-      snprintf(b2, sizeof(b2), "kein Speicher (PSRAM frei %u KB, größter Block %u KB)",
+      snprintf(b2, sizeof(b2), "out of memory (PSRAM free %u KB, largest block %u KB)",
                (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
       err = b2;
@@ -525,14 +525,14 @@ static int decode_push_(lua_State *L, PsString &data, const std::string &path, i
 #endif
     return fail_(L, err);
   }
-  uint8_t *grau = sink->finish();
+  uint8_t *gray = sink->finish();
   int stw = sink->tw, sth = sink->th;
   if (fill && (stw > cw_fill || sth > ch_fill)) {
-    // mittig auf die Zielgröße zuschneiden (in place, Ziel liegt immer vor der Quelle)
+    // center-crop to target size (in place, destination is always before source)
     const int cw = std::min(stw, cw_fill), ch = std::min(sth, ch_fill);
     const int ox = (stw - cw) / 2, oy = (sth - ch) / 2;
     for (int y = 0; y < ch; y++)
-      memmove(grau + (size_t) y * cw, grau + (size_t) (y + oy) * stw + ox, cw);
+      memmove(gray + (size_t) y * cw, gray + (size_t) (y + oy) * stw + ox, cw);
     stw = cw;
     sth = ch;
   }
@@ -540,9 +540,9 @@ static int decode_push_(lua_State *L, PsString &data, const std::string &path, i
   if (!c->ok()) {
     delete c;
     delete sink;
-    return fail_(L, "kein Speicher");
+    return fail_(L, "out of memory");
   }
-  dither_(grau, stw, sth, c);
+  dither_(gray, stw, sth, c);
   const int ssw = sink->sw, ssh = sink->sh;
   const int sow = sink->ow ? sink->ow : ssw, soh = sink->oh ? sink->oh : ssh;
   delete sink;
