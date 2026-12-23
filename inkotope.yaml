@@ -14,6 +14,7 @@ esphome:
   includes:
     - <esp_sleep.h>
     - <driver/gpio.h>
+    - <driver/rtc_io.h>
     - <esp_http_server.h>
     - <cstdio>
     - <cmath>
@@ -36,6 +37,14 @@ esphome:
             gpio_hold_dis(GPIO_NUM_45);
             gpio_hold_dis(GPIO_NUM_46);
             gpio_deep_sleep_hold_dis();
+            rtc_gpio_deinit(GPIO_NUM_4);
+            rtc_gpio_deinit(GPIO_NUM_5);
+            rtc_gpio_deinit(GPIO_NUM_6);
+            auto wc = esp_sleep_get_wakeup_cause();
+            if (wc != ESP_SLEEP_WAKEUP_UNDEFINED) {
+              id(skip_splash) = true;
+              id(timer_wake) = (wc == ESP_SLEEP_WAKEUP_TIMER);
+            }
         - pcf8563.read_time:
         - lambda: |-
             id(apps).set_redraw_callback([](bool full) -> bool {
@@ -112,9 +121,12 @@ esphome:
             id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
-        # Boot splash screen with Inkotope logo
-        - component.update: epaper_display
-        - delay: 2200ms
+        # Boot splash screen with Inkotope logo (skipped on deep-sleep wake)
+        - if:
+            condition: {lambda: 'return !id(skip_splash);'}
+            then:
+              - component.update: epaper_display
+              - delay: 2200ms
         - lambda: |-
             id(boot_splash) = false;
             if (!id(setup_done)) {
@@ -123,6 +135,13 @@ esphome:
               id(apps).start("dashboard");
             } else {
               id(page) = 0;
+              if (id(timer_wake)) {
+                // Keep a short 30s reachable window on periodic timer wake unless user interacts
+                id(last_action_ms) = millis() - 270000UL;
+                id(timer_wake) = false;
+              } else {
+                id(last_action_ms) = millis();
+              }
               id(draw_screen).execute();
             }
 
@@ -182,7 +201,7 @@ inkapp:
     - id: dashboard
       name: "Smart Home"
       version: "1.6.0"
-      description: "Home Assistant Dashboard, Bus, Details & Spotify (/dashboard.json)"
+      description: "Home Assistant Dashboard, Bus, Details & Music (/dashboard.json)"
       file: apps/dashboard/index.lua
     - id: sdcard
       name: "SD Card"
@@ -219,7 +238,7 @@ esp32:
   board: esp32-s3-devkitc-1
   variant: ESP32S3
   flash_size: 32MB
-  cpu_frequency: 240MHZ
+  cpu_frequency: 160MHZ
   framework:
     type: arduino
     sdkconfig_options:
@@ -286,7 +305,7 @@ online_image:
     on_download_finished:
       - lambda: 'id(cover_current) = id(cover_target); id(cover_error) = false;'
       - if:
-          condition: {lambda: 'return (id(page) == 7 || (id(page) == 0 && id(spotify_clock))) && !id(boot_splash);'}
+          condition: {lambda: 'return id(page) == 7 && !id(boot_splash);'}
           then: [script.execute: draw_screen]
     on_error:
       - lambda: 'id(cover_current) = ""; id(cover_error) = true;'
@@ -299,11 +318,16 @@ globals:
   - {id: clock_style, type: int, restore_value: true, initial_value: "0"}
   - {id: clock_12h, type: bool, restore_value: true, initial_value: "true"}
   - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0=PT,1=MT,2=CT,3=ET,4=AZ,5=AK,6=HI,7=UTC,8=CET
-  - {id: spotify_clock, type: bool, restore_value: true, initial_value: "true"}
   - {id: night_enabled, type: bool, restore_value: true, initial_value: "true"}
   - {id: night_from, type: int, restore_value: true, initial_value: "0"}
   - {id: night_to, type: int, restore_value: true, initial_value: "6"}
   - {id: night_style, type: int, restore_value: true, initial_value: "0"}
+  - {id: night_wifi_off, type: bool, restore_value: true, initial_value: "false"}
+  - {id: night_saved_wifi, type: bool, initial_value: "false"}
+  - {id: deep_sleep_enabled, type: bool, restore_value: true, initial_value: "false"}
+  - {id: deep_sleeping, type: bool, initial_value: "false"}
+  - {id: skip_splash, type: bool, initial_value: "false"}
+  - {id: timer_wake, type: bool, initial_value: "false"}
   - {id: settings_tab, type: int, initial_value: "0"}
   - {id: last_action_ms, type: uint32_t, initial_value: "0"}
   - {id: cover_current, type: std::string}
@@ -606,6 +630,30 @@ switch:
     turn_off_action:
       - lambda: 'id(apps).ble_ota_stop();'
       - script.execute: draw_screen
+  - platform: template
+    id: night_wifi_off_switch
+    name: "Night Mode Wi-Fi Off"
+    icon: mdi:wifi-off
+    entity_category: config
+    lambda: 'return id(night_wifi_off);'
+    turn_on_action:
+      - lambda: 'id(night_wifi_off) = true;'
+      - script.execute: draw_screen
+    turn_off_action:
+      - lambda: 'id(night_wifi_off) = false;'
+      - script.execute: draw_screen
+  - platform: template
+    id: deep_sleep_switch
+    name: "Auto Deep Sleep"
+    icon: mdi:power-sleep
+    entity_category: config
+    lambda: 'return id(deep_sleep_enabled);'
+    turn_on_action:
+      - lambda: 'id(deep_sleep_enabled) = true;'
+      - script.execute: draw_screen
+    turn_off_action:
+      - lambda: 'id(deep_sleep_enabled) = false;'
+      - script.execute: draw_screen
 
 light:
   - platform: monochromatic
@@ -644,7 +692,7 @@ text_sensor:
     on_value:
       then:
         - if:
-            condition: {lambda: 'return (id(page) == 7 || (id(page) == 0 && id(spotify_clock))) && !id(boot_splash);'}
+            condition: {lambda: 'return id(page) == 7 && !id(boot_splash);'}
             then:
               - script.execute: draw_screen
               - script.execute: load_cover
@@ -703,7 +751,7 @@ binary_sensor:
     pin: {number: GPIO5, mode: INPUT_PULLUP, inverted: true}
     id: button_up
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -714,7 +762,7 @@ binary_sensor:
     pin: {number: GPIO6, mode: INPUT_PULLUP, inverted: true}
     id: button_down
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -728,6 +776,7 @@ binary_sensor:
     on_press:
       then:
         - lambda: |-
+            id(last_action_ms) = millis();
             id(ok_start) = millis();
             id(ok_acked) = false;
             if (id(timer_done) || id(alarm_active)) {
@@ -1189,7 +1238,7 @@ script:
     mode: restart
     then:
       - lambda: |-
-          if (!id(spotify_clock) && id(page) != 7) return;
+          if (id(page) != 7) return;
           std::string u = id(ha_cover).has_state() ? id(ha_cover).state : "";
           if (u.empty() || u == "-" || u == "unknown" || u == "unavailable") {
             id(cover_target) = "";
@@ -1202,7 +1251,7 @@ script:
           }
       - if:
           condition:
-            lambda: 'return !id(cover_target).empty() && id(cover_target) != id(cover_current) && (id(spotify_clock) || id(page) == 7);'
+            lambda: 'return !id(cover_target).empty() && id(cover_target) != id(cover_current) && id(page) == 7;'
           then:
             - lambda: 'id(cover_current) = ""; id(cover_error) = false;'
             - online_image.set_url:
@@ -1215,7 +1264,7 @@ script:
                 then:
                   - lambda: 'id(cover_current) = "";'
                   - if:
-                      condition: {lambda: 'return id(page) == 7 || (id(page) == 0 && id(spotify_clock));'}
+                      condition: {lambda: 'return id(page) == 7;'}
                       then: [script.execute: draw_screen]
 
   - id: beep
@@ -1227,6 +1276,49 @@ script:
             - light.turn_on: {id: buzzer, brightness: 30%}
             - delay: 50ms
             - light.turn_off: buzzer
+
+  - id: enter_deep_sleep
+    mode: single
+    parameters: {wake_sec: int}
+    then:
+      - lambda: |-
+          if (id(page) == 30) id(apps).stop();
+          if (id(apps).ble_ota_active()) id(apps).ble_ota_stop();
+          id(quick_bar_open) = false;
+          id(buzzer).turn_off().perform();
+          id(mic_power_enable).turn_off();
+          id(deep_sleeping) = true;
+          id(draw_screen).execute();
+      - delay: 300ms
+      - lambda: |-
+          uint32_t t0 = millis();
+          while (id(epaper_display).is_updating() && (millis() - t0) < 4000UL) {
+            delay(50);
+          }
+          id(touch_power_enable).turn_off();
+          gpio_set_level(GPIO_NUM_45, 1);
+          gpio_set_level(GPIO_NUM_46, 1);
+          gpio_hold_en(GPIO_NUM_45);
+          gpio_hold_en(GPIO_NUM_46);
+          gpio_deep_sleep_hold_en();
+          #ifdef CONFIG_IDF_TARGET_ESP32S3
+          rtc_gpio_init(GPIO_NUM_4); rtc_gpio_set_direction(GPIO_NUM_4, RTC_GPIO_MODE_INPUT_ONLY);
+          rtc_gpio_pullup_en(GPIO_NUM_4); rtc_gpio_pulldown_dis(GPIO_NUM_4);
+          rtc_gpio_init(GPIO_NUM_5); rtc_gpio_set_direction(GPIO_NUM_5, RTC_GPIO_MODE_INPUT_ONLY);
+          rtc_gpio_pullup_en(GPIO_NUM_5); rtc_gpio_pulldown_dis(GPIO_NUM_5);
+          rtc_gpio_init(GPIO_NUM_6); rtc_gpio_set_direction(GPIO_NUM_6, RTC_GPIO_MODE_INPUT_ONLY);
+          rtc_gpio_pullup_en(GPIO_NUM_6); rtc_gpio_pulldown_dis(GPIO_NUM_6);
+          #if defined(ESP_EXT1_WAKEUP_ANY_LOW)
+          const uint64_t mask = (1ULL << GPIO_NUM_4) | (1ULL << GPIO_NUM_5) | (1ULL << GPIO_NUM_6);
+          esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+          #else
+          esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
+          #endif
+          #endif
+          if (wake_sec > 0) {
+            esp_sleep_enable_timer_wakeup((uint64_t) wake_sec * 1000000ULL);
+          }
+          esp_deep_sleep_start();
 
   - id: draw_screen
     mode: restart
@@ -1389,7 +1481,7 @@ script:
           bool redraw = false;
           if (kind == "page") {
             id(page) = atoi(t[1].c_str());
-            if (id(page) == 7 || (id(page) == 0 && id(spotify_clock))) id(load_cover).execute();
+            if (id(page) == 7) id(load_cover).execute();
             redraw = true;
           } else if (kind == "music") {
             id(apps).ha_call("script.sticky_music", {{"command", t[1]}});
@@ -1499,9 +1591,21 @@ script:
             id(tz_index) = ((id(tz_index) + step) % 9 + 9) % 9;
             id(apply_timezone).execute();
             redraw = true;
-          } else if (kind == "spotclock") {
-            id(spotify_clock) = (t[1] == "1");
-            if (id(spotify_clock)) id(load_cover).execute();
+          } else if (kind == "nightwifi") {
+            if (t[1] == "1") id(night_wifi_off) = true;
+            else if (t[1] == "0") id(night_wifi_off) = false;
+            else id(night_wifi_off) = !id(night_wifi_off);
+            id(night_wifi_off_switch).publish_state(id(night_wifi_off));
+            redraw = true;
+          } else if (kind == "deepsleep") {
+            if (t[1] == "now") {
+              id(enter_deep_sleep).execute(0);
+              return;
+            }
+            if (t[1] == "1") id(deep_sleep_enabled) = true;
+            else if (t[1] == "0") id(deep_sleep_enabled) = false;
+            else id(deep_sleep_enabled) = !id(deep_sleep_enabled);
+            id(deep_sleep_switch).publish_state(id(deep_sleep_enabled));
             redraw = true;
           } else if (kind == "night") {
             id(night_enabled) = (t[1] == "1");
@@ -1546,6 +1650,9 @@ script:
             } else if (c == "flip") {
               if (id(rotation) & 1) id(flip_portrait).toggle();
               else id(flip_landscape).toggle();
+            } else if (c == "sleep") {
+              id(enter_deep_sleep).execute(0);
+              return;
             } else if (c == "mode") {
               id(ha_mode) = !id(ha_mode);
               id(ha_mode_switch).publish_state(id(ha_mode));
@@ -1642,19 +1749,37 @@ interval:
   - interval: 30s
     then:
       - lambda: |-
-          if (id(boot_splash) || !id(night_enabled) || id(page) == 21) return;
-          if (id(timer_end) != 0 || id(pomo_end) != 0) return;
-          if (millis() - id(last_action_ms) < 120000UL) return;
+          if (id(boot_splash) || id(apps).ble_ota_active() || id(alarm_active)) return;
           auto t = id(ntp_time).now();
           if (!t.is_valid()) t = id(rtc_time).now();
-          if (!t.is_valid()) return;
-          int h = t.hour, v = id(night_from), b = id(night_to);
-          bool in_night = (v < b) ? (h >= v && h < b) : (h >= v || h < b);
-          if (in_night) {
-            if (id(page) == 30) id(apps).stop();
-            id(quick_bar_open) = false;
-            id(page) = 21;
-            id(draw_screen).execute();
+          if (id(night_enabled) && t.is_valid()) {
+            int h = t.hour, v = id(night_from), b = id(night_to);
+            bool in_night = (v < b) ? (h >= v && h < b) : (h >= v || h < b);
+            if (in_night && id(page) != 21 && id(timer_end) == 0 && id(pomo_end) == 0 &&
+                (millis() - id(last_action_ms) >= 120000UL)) {
+              if (id(page) == 30) id(apps).stop();
+              id(quick_bar_open) = false;
+              id(page) = 21;
+              if (id(night_wifi_off) && id(apps).wifi_on()) {
+                id(night_saved_wifi) = true;
+                id(apps).wifi_toggle();
+              }
+              id(draw_screen).execute();
+              return;
+            } else if (!in_night && id(page) == 21) {
+              id(page) = 0;
+              if (id(night_saved_wifi)) {
+                id(night_saved_wifi) = false;
+                if (!id(apps).wifi_on()) id(apps).wifi_toggle();
+              }
+              id(draw_screen).execute();
+              return;
+            }
+          }
+          if (id(deep_sleep_enabled) && id(setup_done) && (id(page) == 0 || id(page) == 21) &&
+              id(timer_end) == 0 && id(pomo_end) == 0 && !id(quick_bar_open) &&
+              (millis() - id(last_action_ms) >= 300000UL)) {
+            id(enter_deep_sleep).execute(900);
           }
   - interval: 150ms
     then:
@@ -1749,12 +1874,9 @@ interval:
               if (tm != tl) { tl = tm; if (id(page) == 0 || id(page) == 1 || id(page) == 11) id(draw_screen).execute(); }
             }
           }
-          if (!id(boot_splash) && id(ha_mode) && id(page) == 0 && id(spotify_clock)) {
-            static uint32_t last_cov_check = 0;
-            if (millis() - last_cov_check >= 15000UL) {
-              last_cov_check = millis();
-              id(load_cover).execute();
-            }
+          if (!id(boot_splash) && id(night_saved_wifi) && id(page) != 21) {
+            id(night_saved_wifi) = false;
+            if (!id(apps).wifi_on()) id(apps).wifi_toggle();
           }
           #ifdef CONFIG_BT_BLE_ENABLED
           {
@@ -2079,6 +2201,7 @@ display:
         }
         ls.push_back({id(sound_on) ? "\U000F057E" : "\U000F0581", id(sound_on) ? "Sound on" : "Sound off", "bar:sound", id(sound_on)});
         ls.push_back({auto_r ? "\U000F0475" : "\U000F0478", auto_r ? "Auto-Rot." : "Locked", "bar:auto", auto_r});
+        ls.push_back({"\U000F0594", "Sleep", "bar:sleep", false});
         ls.push_back({"\U000F0467", id(ha_mode) ? "Mode: HA" : "Mode: Solo", "bar:mode", id(ha_mode)});
         const int n = ls.size();
         const int cols = portrait ? 3 : (n > 8 ? 5 : n), rows = (n + cols - 1) / cols;
@@ -2164,8 +2287,9 @@ display:
           it.print(BW / 2, BH / 2 - 90, id(i_large), S, TextAlign::CENTER, "\U000F0594");
           it.print(BW / 2, BH / 2 - 10, id(f_heading), S, TextAlign::CENTER, "Good Night");
         }
-        char nf[64];
-        snprintf(nf, sizeof(nf), "Night Mode %s - %s  ·  Tap to wake", fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str());
+        char nf[96];
+        if (id(deep_sleeping)) snprintf(nf, sizeof(nf), "Sleeping · Press OK / Up / Down to wake");
+        else snprintf(nf, sizeof(nf), "Night Mode %s - %s%s · Tap to wake", fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str(), id(night_wifi_off) ? " (Wi-Fi off)" : "");
         rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
         it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, nf);
         return;
@@ -2174,27 +2298,16 @@ display:
       // ======================= Page 0: Clock (Classic / Minimal / Analog) + Optional Logo =======================
       if (sn == 0) {
         zone(0, 0, BW, BH, "page:1");
-        // Check Spotify Cover Mode first so we can hide the logo in landscape mode
-        bool spot_active = false;
-        std::string sp_player, sp_title, sp_artist;
-        if (id(spotify_clock) && id(ha_mode) && id(ha_music).has_state()) {
-          std::string ms = id(ha_music).state;
-          std::vector<std::string> mf;
-          size_t a = 0;
-          while (true) { size_t e = ms.find('|', a); mf.push_back(ms.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
-          while (mf.size() < 5) mf.push_back("");
-          if (mf[1] == "playing" && !mf[2].empty()) {
-            spot_active = true;
-            sp_player = mf[0]; sp_title = mf[2]; sp_artist = mf[3];
-          }
-        }
-        const bool show_logo_now = id(show_logo) && !(spot_active && !portrait);
-        if (show_logo_now) {
+        if (id(show_logo)) {
           const int lw = id(inkotope_logo_small).get_width();
           it.image((BW - lw) / 2, portrait ? 14 : 6, id(inkotope_logo_small), W, S);
         }
         if (id(touch_locked)) {
           it.print(BW - 12, 10, id(i_small), S, TextAlign::TOP_RIGHT, "\U000F033E");
+        }
+        if (id(deep_sleeping)) {
+          rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
+          it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, "Sleeping · Press OK / Up / Down to wake");
         }
         if (!now.is_valid()) {
           it.print(BW / 2, BH / 2, id(f_medium), S, TextAlign::CENTER, "Syncing time ...");
@@ -2211,68 +2324,6 @@ display:
         snprintf(date_str, sizeof(date_str), "%s %d, %d", mo_en[now.month - 1], now.day_of_month, now.year);
         const char *wd = wd_en[now.day_of_week - 1];
         const std::string wd_line = use_12h ? (std::string(wd) + " · " + ampm) : std::string(wd);
-
-        if (spot_active) {
-          const int top_y = show_logo_now ? 124 : 18;
-          const int cs = portrait ? 360 : 340;
-          const int cx = portrait ? (BW - cs) / 2 : m;
-          const int cy = portrait ? top_y : (BH - 84 - cs) / 2;
-          bool has_cover = !id(cover_current).empty() && id(cover_image).get_width() > 0;
-          if (has_cover) {
-            static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-            const int iw = id(cover_image).get_width(), ih = id(cover_image).get_height();
-            const float sk = std::min((float) cs / iw, (float) cs / ih);
-            const int dw = (int) (iw * sk), dh = (int) (ih * sk);
-            const int ox = cx + (cs - dw) / 2, oy = cy + (cs - dh) / 2;
-            for (int yy = 0; yy < dh; yy++) {
-              const int sy = std::min(ih - 1, (int) (yy / sk));
-              for (int xx = 0; xx < dw; xx++) {
-                Color c = id(cover_image).get_pixel(std::min(iw - 1, (int) (xx / sk)), sy, COLOR_ON, COLOR_OFF);
-                int g = (c.r * 30 + c.g * 59 + c.b * 11) / 100;
-                it.draw_pixel_at(ox + xx, oy + yy, g < bayer[yy & 3][xx & 3] * 16 + 8 ? S : W);
-              }
-            }
-            it.rectangle(ox - 1, oy - 1, dw + 2, dh + 2, S);
-            it.rectangle(ox - 2, oy - 2, dw + 4, dh + 4, S);
-          } else {
-            rrect(cx, cy, cs, cs, 14, S);
-            it.print(cx + cs / 2, cy + cs / 2 - 14, id(i_large), W, TextAlign::CENTER, "\U000F075A");
-            it.print(cx + cs / 2, cy + cs / 2 + 46, id(f_label), W, TextAlign::CENTER, "Loading cover...");
-          }
-          std::string time_s = std::string(hh) + ":" + mi;
-          std::string time_full = use_12h ? (time_s + " " + ampm) : time_s;
-          if (portrait) {
-            int ty = cy + cs + 18;
-            auto *tf2 = pick_font(sp_title, {id(f_heading), id(f_medium), id(f_text_b)}, BW - 2 * m);
-            it.print(BW / 2, ty, tf2, S, TextAlign::TOP_CENTER, fit_text(sp_title, tf2, BW - 2 * m).c_str());
-            if (!sp_artist.empty()) {
-              auto *af2 = pick_font(sp_artist, {id(f_text), id(f_small)}, BW - 2 * m);
-              it.print(BW / 2, ty + 36, af2, S, TextAlign::TOP_CENTER, fit_text(sp_artist, af2, BW - 2 * m).c_str());
-            }
-            it.print(BW / 2, ty + 74, id(f_value), S, TextAlign::TOP_CENTER, time_full.c_str());
-            it.print(BW / 2, ty + 114, id(f_small), S, TextAlign::TOP_CENTER, date_str);
-          } else {
-            const int tx = cx + cs + 24, tw = BW - m - tx;
-            it.print(tx, cy + 4, id(f_timer), S, time_s.c_str());
-            std::string sub_date = use_12h ? (std::string(ampm) + " · " + date_str) : std::string(date_str);
-            it.print(tx, cy + 144, id(f_text_b), S, fit_text(sub_date, id(f_text_b), tw).c_str());
-            auto *tf2 = pick_font(sp_title, {id(f_heading), id(f_medium), id(f_text_b)}, tw);
-            it.print(tx, cy + 190, tf2, S, fit_text(sp_title, tf2, tw).c_str());
-            if (!sp_artist.empty()) {
-              auto *af2 = pick_font(sp_artist, {id(f_text), id(f_small)}, tw);
-              it.print(tx, cy + 228, af2, S, fit_text(sp_artist, af2, tw).c_str());
-            }
-            if (!sp_player.empty()) {
-              it.print(tx, cy + 266, id(f_label), S, fit_text(sp_player, id(f_label), tw).c_str());
-            }
-          }
-          // Footer bar
-          const int fy = BH - 84;
-          rrect(m, fy, BW - 2 * m, 70, 14, S);
-          std::string right = std::string("Battery ") + bat_s + " · Tap for Menu";
-          it.print(BW / 2, fy + 35, id(f_text), W, TextAlign::CENTER, right.c_str());
-          return;
-        }
 
         // ---------- Pinned Note / To-Do: compact clock + card
         const std::string pin = id(apps).pref_get("clock_pin");
@@ -2428,7 +2479,7 @@ display:
       const char *title = "Inkotope";
       switch (sn) {
         case 1: title = "Menu"; break;
-        case 7: title = "Spotify"; break;
+        case 7: title = "Music"; break;
         case 11: title = "Timer"; break;
         case 14: title = "Apps"; break;
         case 15: title = "Files via Wi-Fi"; break;
@@ -2472,7 +2523,7 @@ display:
                 if (!mf[2].empty()) m_st = mf[2];
                 m_play = (mf[1] == "playing");
               }
-              ms.push_back({"\U000F075A", "Spotify", m_st, m_play, "page:7"});
+              ms.push_back({"\U000F075A", "Music", m_st, m_play, "page:7"});
             }
           }
           ms.push_back({"\U000F051B", "Timer", timer_running ? (to_string((timer_sec + 59) / 60) + " min") : (pomo_running ? std::string(pomo_name) : std::string("Pomodoro")), timer_running || pomo_running, "page:11"});
@@ -2614,7 +2665,7 @@ display:
           }
           break;
         }
-        // ======================= Page 7: Native v50 Spotify (PSRAM Cover, zero SD access) =======================
+        // ======================= Page 7: Music Player (PSRAM Cover, zero SD access) =======================
         case 7: {
           std::vector<std::string> f;
           {
@@ -2654,7 +2705,7 @@ display:
           zone(lx, top, lw, ly - top - 6, "music:player");
 
           int ty = portrait ? cy + cs + 12 : top + 4;
-          std::string pl = f[0].empty() ? "Spotify" : f[0];
+          std::string pl = f[0].empty() ? "Music" : f[0];
           std::string st = f[1].empty() ? "ready" : f[1];
           auto *pf = pick_font(pl, {id(f_text_b), id(f_label)}, lw);
           it.print(lx, ty, pf, S, fit_text(pl, pf, lw).c_str());
@@ -2975,11 +3026,11 @@ display:
                           {id(night_enabled) ? "night:0" : "night:1",
                            "nighttime:22:6", "nighttime:23:6", "nighttime:0:7"});
 
-            row_hdr(4, "NIGHT DISPLAY & SPOTIFY COVER");
+            row_hdr(4, "NIGHT DISPLAY & WI-FI");
             draw_row_btns(row_y(4) + lbl_h, bh,
-                          {"Logo", "Clock", "Sleep", id(spotify_clock) ? "Cover On" : "Cover Off"},
-                          {id(night_style) == 0, id(night_style) == 1, id(night_style) == 2, id(spotify_clock)},
-                          {"nightstyle:0", "nightstyle:1", "nightstyle:2", id(spotify_clock) ? "spotclock:0" : "spotclock:1"});
+                          {"Logo", "Clock", "Sleep", id(night_wifi_off) ? "Wi-Fi Off" : "Wi-Fi On"},
+                          {id(night_style) == 0, id(night_style) == 1, id(night_style) == 2, id(night_wifi_off)},
+                          {"nightstyle:0", "nightstyle:1", "nightstyle:2", "nightwifi:toggle"});
           } else {
             // Tab 2: Wireless (Wi-Fi Signal/RF, Bluetooth HID, BLE OTA Firmware Update)
             const std::string ip = id(apps).local_ip();
@@ -3025,11 +3076,11 @@ display:
             it.print(ota_sx + ota_sw / 2, row_y(3) + lbl_h + bh / 2, osf, S, TextAlign::CENTER,
                      fit_text(ota_stat, osf, ota_sw - 16).c_str());
 
-            row_hdr(4, "WEB TOOLS & VOICE AI KEYS");
+            row_hdr(4, "BATTERY & WEB TOOLS");
             draw_row_btns(row_y(4) + lbl_h, bh,
-                          {"Files & AI QR", "Open Wi-Fi App"},
-                          {false, false},
-                          {"page:15", "app:wifi"});
+                          {id(deep_sleep_enabled) ? "Auto Sleep: On" : "Auto Sleep: Off", "Sleep Now", "Files & AI"},
+                          {id(deep_sleep_enabled), false, false},
+                          {"deepsleep:toggle", "deepsleep:now", "page:15"});
           }
           break;
         }

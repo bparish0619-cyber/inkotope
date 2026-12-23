@@ -15,14 +15,15 @@ clock, UI, and voice-note features.
 - **Bluetooth LE & Wireless OTA Updates** – supports BLE HID keyboards (US QWERTY, key repeat, throttled 20 s reconnect to reduce 2.4 GHz contention) **and** a built-in **BLE OTA firmware updater** (`Inkotope-OTA`) toggled from *Settings → Wireless*. Flash `.ota.bin` updates straight from Chrome/Edge via the Web Bluetooth page without a USB cable.
 - **Unified Settings UI** – consistent **3-tab (`General` | `Clock` | `Wireless`) × 5-row** layout with capped ergonomic button heights, row-uniform font sizing, and hairline dividers in both portrait and landscape orientations.
 - **Home Assistant** – dashboard driven by `/dashboard.json` on the SD card (toggles, sensors, blinds, actions, sub-pages),
-  Spotify "now playing" with cover, calendar & weather page, departures page. Works on the local network via the ESPHome API
+  generic media player ("Music") with album cover, calendar & weather page, departures page. Works on the local network via the ESPHome API
   and, optionally, remotely through your Home Assistant URL with a long-lived access token (stored on the device only).
 - **SD card** – EPUB and TXT reader (hyphenation, justification, footnotes, bookmarks, go to %), image viewer and photo frame
   (fit or fill), bookshelf with covers, file manager (rename, move, copy, multi-select).
 - **Files & Voice AI via Wi-Fi** – browser manager at `http://inkotope.local/files`: upload, download, view, rename, move, copy,
   automatic photo resizing, a to-do list editor, and the **Voice Notes AI Settings** card for configuring API keys and models.
 - **Apps included** – Notes & to-dos (with Voice Notes), calculator, *10,000* dice game (shake the Sticky to roll), Wi-Fi setup, Teletext viewer.
-- **More** – improved automatic rotation (accelerometer smoothing, tilt/angle hysteresis, shake suppression, and full e-ink refresh on rotate), timer and Pomodoro, quick-settings bar (Wi-Fi, Bluetooth), battery level.
+- **Battery & Power Saving** – idle CPU runs at **160 MHz** (boosting to 240 MHz automatically while Lua apps run), optional **Night Mode Wi-Fi Off**, optional **Auto Deep Sleep** (15 min RTC refresh cycle, instant button wake), and one-tap **Sleep Now** from the Quick Bar or *Settings → Wireless*.
+- **More** – improved automatic rotation (accelerometer smoothing, tilt/angle hysteresis, shake suppression, and full e-ink refresh on rotate), timer and Pomodoro, quick-settings bar (Wi-Fi, Bluetooth, Sleep), battery level.
 
 ## Screenshots
 
@@ -33,7 +34,7 @@ clock, UI, and voice-note features.
     <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100716696_HDR.jpg" alt="Home Assistant dashboard" width="260"><br><sub>Home Assistant dashboard</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100817753.jpg" alt="Spotify now playing with cover" width="260"><br><sub>Spotify – now playing</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100817753.jpg" alt="Music now playing with cover" width="260"><br><sub>Music – now playing</sub></td>
     <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100824017.jpg" alt="App list" width="260"><br><sub>Lua apps</sub></td>
     <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100842769_HDR.jpg" alt="Settings screen" width="260"><br><sub>Settings</sub></td>
   </tr>
@@ -64,15 +65,17 @@ Open **[bparish0619-cyber.github.io/inkotope](https://bparish0619-cyber.github.i
 ### Wireless update over Wi-Fi
 Open `http://inkotope.local/` (or `http://<device-ip>/`) and upload `inkotope.ota.bin`.
 
-## Battery Life Tips
+## Battery Life Features
 
-Inkotope runs continuously with Wi-Fi connected by default (for instant clock sync, Home Assistant, and `/files`), and `power_save_mode: none` + `20 dBm` TX power prioritize signal reliability. Additional levers to extend battery life:
+Inkotope keeps Wi-Fi connected by default (for instant clock sync, Home Assistant, and `/files`), with `power_save_mode: none` + `20 dBm` TX power for strong 2.4 GHz reliability. All of the following power-saving options are built in:
 
-- **Enable Wi-Fi Power Save** (*Settings → Wireless* or the *Wi-Fi* app): switches to `WIFI_PS_MIN_MODEM` when idle while `/files` uploads/downloads and Voice AI requests still auto-boost to `WIFI_PS_NONE`.
+- **Idle 160 MHz CPU clock (always on):** runs the base ESP32-S3 clock at `160 MHz` when idle and automatically boosts to `240 MHz` inside Lua apps (restoring `160 MHz` on exit).
+- **Wi-Fi Power Save toggle** (*Settings → Wireless* or the *Wi-Fi* app): switches to `WIFI_PS_MIN_MODEM` when idle while `/files` uploads/downloads and Voice AI requests still auto-boost to `WIFI_PS_NONE`.
+- **Night Mode Wi-Fi Off** (*Settings → Clock → Wi-Fi Off/On*): automatically disables Wi-Fi when entering Night Mode and restores it when waking or leaving Night Mode hours.
+- **Auto Deep Sleep** (*Settings → Wireless → Auto Sleep*): sleeps after 5 minutes of idle on the Clock/Night screen (skipped during timers, Pomodoro, active apps, alarms, or BLE OTA), wakes every 15 minutes to refresh the clock (30 s reachable window unless you interact), and wakes immediately on **OK / Up / Down**. Power-hold latches (`GPIO45`/`GPIO46`) stay asserted and GT911 touch power (`GPIO42`) is shut down during sleep.
+- **Sleep Now** (*Quick Bar → Sleep* or *Settings → Wireless → Sleep Now*): enters deep sleep immediately until a hardware button (**OK / Up / Down**) is pressed.
+- **No background clock cover polling:** removed idle clock cover polling completely so the Clock screen only renders the clock/pinned note.
 - **Keep Bluetooth off** when not using a BLE keyboard or BLE OTA (off by default).
-- **Disable Spotify Cover on Clock** (*Settings → Clock*) when not actively watching media — avoids polling every 15 s on the clock screen.
-- **Use Night Mode `Sleep`** (*Settings → Clock*) — reduces unnecessary screen refreshes overnight.
-- **Future deep-sleep / low-power options:** lowering idle CPU from 240 MHz to 160 MHz (keeping the 240 MHz boost only inside Lua apps), auto-disabling Wi-Fi during Night Mode, and true RTC-alarm deep sleep between clock ticks can dramatically increase battery life on desk/wall setups at the trade-off of delaying Home Assistant / `/files` reachability.
 
 ## Build and flash
 
@@ -108,8 +111,9 @@ Audio capture runs in PSRAM (16 kHz, 16-bit mono PCM WAV) and HTTPS uploads run 
 
 ## Recent Changes
 
-- **AI model refresh & API compatibility** — updated default models to `gemini-helium`, `gpt-5.6-luna` (with `gpt-transcribe` STT), and `claude-sonnet-5-6`; added model dropdown datalists on `/files`; switched OpenAI summaries to `max_completion_tokens: 1024`; updated Gemini and Claude parsers to skip thinking blocks cleanly and raised Claude `max_tokens` to `1536`.
-- **Flashing & battery docs** — added clear **Erase device vs. keep data** guidance to both the web installer (`docs/index.html`) and this README, plus a **Battery Life Tips** section.
+- **Battery-saving suite & branding cleanup** — lowered idle CPU clock to `160 MHz` (auto-boosts to `240 MHz` in Lua apps); added **Night Mode Wi-Fi Off** (*Settings → Clock*); added **Auto Deep Sleep** (15 min wake cycle, instant **OK / Up / Down** button wake, skips boot splash on wake) and **Sleep Now** (*Quick Bar* & *Settings → Wireless*); removed idle clock cover polling and third-party music service branding (renamed generic Home Assistant media view to **Music**).
+- **AI model refresh & API compatibility (`170dec2`)** — updated default models to `gemini-helium`, `gpt-5.6-luna` (with `gpt-transcribe` STT), and `claude-sonnet-5-6`; added model dropdown datalists on `/files`; switched OpenAI summaries to `max_completion_tokens: 1024`; updated Gemini and Claude parsers to skip thinking blocks cleanly and raised Claude `max_tokens` to `1536`.
+- **Flashing & battery docs (`170dec2`)** — added clear **Erase device vs. keep data** guidance to both the web installer (`docs/index.html`) and this README.
 - **Wireless, BLE OTA, Settings & Voice Notes (`ec69b3d`)** — set Wi-Fi default to `power_save_mode: none` / `20 dBm` with **Max Power / Power Save** toggle, RSSI quality display, and transfer boost; added Bluedroid BLE OTA (`Inkotope-OTA`) + `docs/ble-ota.html`; redesigned Settings into a uniform 3-tab (`General` | `Clock` | `Wireless`) × 5-row layout; added PDM Voice Notes with OpenAI/Gemini/Claude transcription & summary.
 - **Clock & timezone (`2d165b6`)** — fixed SNTP timezone handling with runtime selector (`PT/MT/CT/ET/AZ/AK/HI/UTC/CET`) and persistent 12-hour / 24-hour clock format.
 - **English conversion & auto-rotation (`c3862db`)** — converted codebase and UI to English only and improved accelerometer smoothing/hysteresis auto-rotation.

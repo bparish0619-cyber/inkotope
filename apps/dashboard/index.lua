@@ -1,11 +1,11 @@
--- Inkotope v1.3 - Smart Home Dashboard, Spotify (with Cover), Calendar & Weather, Blinds, Bus & Details
+-- Inkotope v1.3 - Smart Home Dashboard, Music (with Cover), Calendar & Weather, Blinds, Bus & Details
 -- v50 UI Quality - English - License: MIT
 
 local C
 local W, H = 800, 480
 local zones = {}
 
-local view = "ha"             -- setup | ha | spotify | detail
+local view = "ha"             -- setup | ha | music | detail
 local setup_step = 1
 local cfg = nil
 local page_id = nil
@@ -18,7 +18,7 @@ local detail_target = nil
 local detail_loading = false
 local SEP = "\xE2\x90\x9E"
 
--- Spotify cover cache
+-- Music cover cache
 local cover_url_loaded = ""
 local cover_url_loading = ""
 local cover_layer = nil
@@ -377,7 +377,7 @@ local function collect_entities()
 end
 
 local function fetch_cover_if_needed()
-  if view ~= "spotify" or not C.sd:available() then return end
+  if view ~= "music" or not C.sd:available() then return end
   local u = states["sensor.sticky_cover_url"] or ""
   if u == "" or u == "-" or u == "unknown" or u == "unavailable" then
     if cover_layer then cover_layer:release(); cover_layer = nil end
@@ -805,12 +805,12 @@ local function draw_detail(g)
   end
 end
 
--- ------------------------------------------------------------------ v50 Spotify Player (with real Cover!)
-local function draw_spotify(g)
-  header(g, "Spotify", function() C:quit() end, ha_status, function() _G.ha_refresh() end)
+-- ------------------------------------------------------------------ Music Player (with Cover)
+local function draw_music(g)
+  header(g, "Music", function() C:quit() end, ha_status, function() _G.ha_refresh() end)
   local raw = states["sensor.sticky_music"] or ""
   local f = split(raw, "|")
-  local player = (f[1] and f[1] ~= "" and f[1] ~= "unknown") and f[1] or "Spotify"
+  local player = (f[1] and f[1] ~= "" and f[1] ~= "unknown") and f[1] or "Music"
   local status = f[2] or ""
   local title  = (f[3] and f[3] ~= "" and f[3] ~= "unknown") and f[3] or T("nothing")
   local artist = f[4] or ""
@@ -1076,7 +1076,7 @@ local function load_gallery_async(tries)
       if C.budget and C.budget.extend then C.budget:extend(15000) end
       local lyr, why = C.sd:image(path, W, H, { fill = gal_fill() })
       if not lyr and type(why) == "string" and why:lower():find("memory") then
-        -- Free memory (Spotify cover) and retry once
+        -- Free memory (music cover) and retry once
         if cover_layer then cover_layer:release(); cover_layer = nil; cover_url_loaded = "" end
         collectgarbage("collect")
         lyr, why = C.sd:image(path, W, H, { fill = gal_fill() })
@@ -1145,7 +1145,7 @@ function on_draw(ctx, g)
   zones = {}
   if view == "gallery" then draw_gallery(g)
   elseif view == "setup" then draw_setup(g)
-  elseif view == "spotify" then draw_spotify(g)
+  elseif view == "music" then draw_music(g)
   elseif view == "detail" then draw_detail(g)
   else draw_ha(g) end
 end
@@ -1178,7 +1178,7 @@ function on_load(ctx)
     gal_err = false
     gal_loading = true
     C:after(200, function() load_gallery_async(0) end)
-  elseif arg == "spotify" then view = "spotify"; _G.ha_refresh()
+  elseif arg == "music" then view = "music"; _G.ha_refresh()
   else view = "ha"; _G.ha_refresh() end
 end
 
