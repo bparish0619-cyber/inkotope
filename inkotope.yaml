@@ -2298,7 +2298,8 @@ display:
       // ======================= Page 0: Clock (Classic / Minimal / Analog) + Optional Logo =======================
       if (sn == 0) {
         zone(0, 0, BW, BH, "page:1");
-        if (id(show_logo)) {
+        const bool show_logo_now = id(show_logo);
+        if (show_logo_now) {
           const int lw = id(inkotope_logo_small).get_width();
           it.image((BW - lw) / 2, portrait ? 14 : 6, id(inkotope_logo_small), W, S);
         }
