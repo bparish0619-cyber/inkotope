@@ -108,6 +108,8 @@ esphome:
             id(orient_filtered) = false;
             id(orient_boot_done) = false;
             id(orient_count) = 0;
+            id(apply_timezone).execute();
+            id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
         # Boot splash screen with Inkotope logo
@@ -292,6 +294,8 @@ globals:
   - {id: ha_mode, type: bool, restore_value: true, initial_value: "false"}
   - {id: show_logo, type: bool, restore_value: true, initial_value: "true"}
   - {id: clock_style, type: int, restore_value: true, initial_value: "0"}
+  - {id: clock_12h, type: bool, restore_value: true, initial_value: "true"}
+  - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0=PT,1=MT,2=CT,3=ET,4=AZ,5=AK,6=HI,7=UTC,8=CET
   - {id: spotify_clock, type: bool, restore_value: true, initial_value: "true"}
   - {id: night_enabled, type: bool, restore_value: true, initial_value: "true"}
   - {id: night_from, type: int, restore_value: true, initial_value: "0"}
@@ -494,6 +498,18 @@ switch:
       - script.execute: draw_screen
     turn_off_action:
       - lambda: 'id(sound_on) = false;'
+      - script.execute: draw_screen
+  - platform: template
+    id: clock_12h_switch
+    name: "12-Hour Clock"
+    icon: mdi:clock-outline
+    entity_category: config
+    lambda: 'return id(clock_12h);'
+    turn_on_action:
+      - lambda: 'id(clock_12h) = true; id(apps).pref_set("clock_12h", "1");'
+      - script.execute: draw_screen
+    turn_off_action:
+      - lambda: 'id(clock_12h) = false; id(apps).pref_set("clock_12h", "0");'
       - script.execute: draw_screen
   - platform: template
     id: auto_rotate
@@ -1240,6 +1256,46 @@ script:
           ESP_LOGI("imu", "Saved normal orientation: axis=%d sign=%d", axis, sign);
           id(set_orientation).execute(0);
 
+  - id: apply_timezone
+    mode: restart
+    then:
+      - lambda: |-
+          #ifdef USE_TIME_TIMEZONE
+          using esphome::time::DSTRuleType;
+          using esphome::time::ParsedTimezone;
+          static const ParsedTimezone TZS[9] = {
+            {8 * 3600, 7 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 0: PT
+            {7 * 3600, 6 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 1: MT
+            {6 * 3600, 5 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 2: CT
+            {5 * 3600, 4 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 3: ET
+            {7 * 3600, 7 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                               // 4: AZ (no DST)
+            {9 * 3600, 8 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 5: AK
+            {10 * 3600, 10 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                             // 6: HI (no DST)
+            {0, 0, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                             // 7: UTC
+            {-1 * 3600, -2 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 5, 0}, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 5, 0}}, // 8: CET
+          };
+          static const char *const TZ_POSIX[9] = {
+            "PST8PDT,M3.2.0,M11.1.0",
+            "MST7MDT,M3.2.0,M11.1.0",
+            "CST6CDT,M3.2.0,M11.1.0",
+            "EST5EDT,M3.2.0,M11.1.0",
+            "MST7",
+            "AKST9AKDT,M3.2.0,M11.1.0",
+            "HST10",
+            "UTC0",
+            "CET-1CEST,M3.5.0,M10.5.0/3",
+          };
+          int idx = id(tz_index);
+          if (idx < 0 || idx >= 9) { idx = 0; id(tz_index) = 0; }
+          esphome::time::set_global_tz(TZS[idx]);
+          static int last_tz = -1;
+          if (last_tz != idx) {
+            setenv("TZ", TZ_POSIX[idx], 1);
+            tzset();
+            last_tz = idx;
+          }
+          #endif
+
   - id: cycle_pages
     mode: restart
     parameters: {dir: int}
@@ -1371,6 +1427,16 @@ script:
             redraw = true;
           } else if (kind == "clockstyle") {
             id(clock_style) = atoi(t[1].c_str()) % 3;
+            redraw = true;
+          } else if (kind == "timefmt") {
+            id(clock_12h) = (t[1] == "12");
+            id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
+            id(clock_12h_switch).publish_state(id(clock_12h));
+            redraw = true;
+          } else if (kind == "tz") {
+            int step = atoi(t[1].c_str());
+            id(tz_index) = ((id(tz_index) + step) % 9 + 9) % 9;
+            id(apply_timezone).execute();
             redraw = true;
           } else if (kind == "spotclock") {
             id(spotify_clock) = (t[1] == "1");
@@ -1808,9 +1874,20 @@ time:
     update_interval: never
   - platform: sntp
     id: ntp_time
-    timezone: "CET-1CEST,M3.5.0,M10.5.0/3"
+    timezone: "PST8PDT,M3.2.0,M11.1.0"
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+      - time.cloudflare.com
     on_time_sync:
-      then: [pcf8563.write_time: ]
+      then:
+        - pcf8563.write_time:
+        - lambda: |-
+            id(apply_timezone).execute();
+            if (!id(boot_splash)) {
+              const int p = id(page);
+              if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21) id(draw_screen).execute();
+            }
     on_time:
       - seconds: 0
         then:
@@ -1877,6 +1954,31 @@ display:
 
       auto now = id(ntp_time).now();
       if (!now.is_valid()) now = id(rtc_time).now();
+      const bool use_12h = id(clock_12h);
+      auto ampm_of = [](int h) -> const char * { return h >= 12 ? "PM" : "AM"; };
+      auto fmt_time = [use_12h, ampm_of](int h, int mi, bool with_ampm) -> std::string {
+        char buf[16];
+        if (use_12h) {
+          int h12 = h % 12;
+          if (h12 == 0) h12 = 12;
+          if (with_ampm) snprintf(buf, sizeof(buf), "%d:%02d %s", h12, mi, ampm_of(h));
+          else snprintf(buf, sizeof(buf), "%d:%02d", h12, mi);
+        } else {
+          snprintf(buf, sizeof(buf), "%02d:%02d", h, mi);
+        }
+        return std::string(buf);
+      };
+      auto fmt_hour = [use_12h, ampm_of](int h) -> std::string {
+        char buf[12];
+        if (use_12h) {
+          int h12 = h % 12;
+          if (h12 == 0) h12 = 12;
+          snprintf(buf, sizeof(buf), "%d %s", h12, ampm_of(h));
+        } else {
+          snprintf(buf, sizeof(buf), "%02d:00", h);
+        }
+        return std::string(buf);
+      };
       char bat_s[16];
       if (id(battery_level).has_state() && !isnan(id(battery_level).state))
         snprintf(bat_s, sizeof(bat_s), "%.0f %%", id(battery_level).state);
@@ -1915,7 +2017,7 @@ display:
         esphome::inkapp::fast_fill(it, 0, 0, BW, ph, S);
         esphome::inkapp::fast_fill(it, 0, ph, BW, 3, W);
         esphome::inkapp::fast_fill(it, 0, ph + 3, BW, 3, S);
-        std::string status = (now.is_valid() ? now.strftime("%H:%M") : std::string("--:--")) + "  ·  Battery " + bat_s;
+        std::string status = (now.is_valid() ? fmt_time(now.hour, now.minute, true) : std::string("--:--")) + "  ·  Battery " + bat_s;
         it.print(pad + 4, hdr_h / 2 + 2, id(f_text_b), W, TextAlign::CENTER_LEFT, status.c_str());
         if (!portrait)
           it.print(BW - pad - 4, hdr_h / 2 + 2, id(f_label), W, TextAlign::CENTER_RIGHT, "swipe up to close");
@@ -1982,15 +2084,15 @@ display:
             }
           }
         } else if (ns == 1 && now.is_valid()) {
-          char zt[8];
-          snprintf(zt, sizeof(zt), "%02d:%02d", now.hour, now.minute);
-          it.print(BW / 2, BH / 2 - 40, id(f_timer), S, TextAlign::CENTER, zt);
+          std::string zt = fmt_time(now.hour, now.minute, false);
+          it.print(BW / 2, BH / 2 - 40, id(f_timer), S, TextAlign::CENTER, zt.c_str());
+          if (use_12h) it.print(BW / 2, BH / 2 + 52, id(f_heading), S, TextAlign::TOP_CENTER, ampm_of(now.hour));
         } else {
           it.print(BW / 2, BH / 2 - 90, id(i_large), S, TextAlign::CENTER, "\U000F0594");
           it.print(BW / 2, BH / 2 - 10, id(f_heading), S, TextAlign::CENTER, "Good Night");
         }
         char nf[64];
-        snprintf(nf, sizeof(nf), "Night Mode %02d:00 - %02d:00  ·  Tap to wake", id(night_from), id(night_to));
+        snprintf(nf, sizeof(nf), "Night Mode %s - %s  ·  Tap to wake", fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str());
         rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
         it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, nf);
         return;
@@ -2027,11 +2129,15 @@ display:
         }
         const char *wd_en[] = {"SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"};
         const char *mo_en[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+        const int disp_h = use_12h ? ((now.hour % 12 == 0) ? 12 : (now.hour % 12)) : now.hour;
+        const char *ampm = ampm_of(now.hour);
         char hh[4], mi[4], date_str[48];
-        snprintf(hh, sizeof(hh), "%02d", now.hour);
+        if (use_12h) snprintf(hh, sizeof(hh), "%d", disp_h);
+        else snprintf(hh, sizeof(hh), "%02d", disp_h);
         snprintf(mi, sizeof(mi), "%02d", now.minute);
         snprintf(date_str, sizeof(date_str), "%s %d, %d", mo_en[now.month - 1], now.day_of_month, now.year);
         const char *wd = wd_en[now.day_of_week - 1];
+        const std::string wd_line = use_12h ? (std::string(wd) + " · " + ampm) : std::string(wd);
 
         if (spot_active) {
           const int top_y = show_logo_now ? 124 : 18;
@@ -2061,6 +2167,7 @@ display:
             it.print(cx + cs / 2, cy + cs / 2 + 46, id(f_label), W, TextAlign::CENTER, "Loading cover...");
           }
           std::string time_s = std::string(hh) + ":" + mi;
+          std::string time_full = use_12h ? (time_s + " " + ampm) : time_s;
           if (portrait) {
             int ty = cy + cs + 18;
             auto *tf2 = pick_font(sp_title, {id(f_heading), id(f_medium), id(f_text_b)}, BW - 2 * m);
@@ -2069,12 +2176,13 @@ display:
               auto *af2 = pick_font(sp_artist, {id(f_text), id(f_small)}, BW - 2 * m);
               it.print(BW / 2, ty + 36, af2, S, TextAlign::TOP_CENTER, fit_text(sp_artist, af2, BW - 2 * m).c_str());
             }
-            it.print(BW / 2, ty + 74, id(f_value), S, TextAlign::TOP_CENTER, time_s.c_str());
+            it.print(BW / 2, ty + 74, id(f_value), S, TextAlign::TOP_CENTER, time_full.c_str());
             it.print(BW / 2, ty + 114, id(f_small), S, TextAlign::TOP_CENTER, date_str);
           } else {
             const int tx = cx + cs + 24, tw = BW - m - tx;
             it.print(tx, cy + 4, id(f_timer), S, time_s.c_str());
-            it.print(tx, cy + 144, id(f_text_b), S, fit_text(date_str, id(f_text_b), tw).c_str());
+            std::string sub_date = use_12h ? (std::string(ampm) + " · " + date_str) : std::string(date_str);
+            it.print(tx, cy + 144, id(f_text_b), S, fit_text(sub_date, id(f_text_b), tw).c_str());
             auto *tf2 = pick_font(sp_title, {id(f_heading), id(f_medium), id(f_text_b)}, tw);
             it.print(tx, cy + 190, tf2, S, fit_text(sp_title, tf2, tw).c_str());
             if (!sp_artist.empty()) {
@@ -2106,14 +2214,14 @@ display:
           const int fy0 = BH - 84;
           int kx, ky, kw, kh;
           if (portrait) {
-            it.print(BW / 2, top_y, id(f_text_b), S, TextAlign::TOP_CENTER, wd);
+            it.print(BW / 2, top_y, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
             it.print(BW / 2, top_y + 22, id(f_timer), S, TextAlign::TOP_CENTER, time_s.c_str());
             it.print(BW / 2, top_y + 172, id(f_medium), S, TextAlign::TOP_CENTER, date_str);
             kx = m; ky = top_y + 214; kw = BW - 2 * m; kh = fy0 - 12 - ky;
           } else {
             const int lw = BW * 52 / 100;
             const int ly = top_y + std::max(0, (fy0 - 12 - top_y - 220) / 2);
-            it.print(m + lw / 2, ly, id(f_text_b), S, TextAlign::TOP_CENTER, wd);
+            it.print(m + lw / 2, ly, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
             it.print(m + lw / 2, ly + 22, id(f_timer), S, TextAlign::TOP_CENTER, time_s.c_str());
             it.print(m + lw / 2, ly + 176, id(f_medium), S, TextAlign::TOP_CENTER, fit_text(date_str, id(f_medium), lw).c_str());
             kx = m + lw + 12; ky = top_y; kw = BW - m - kx; kh = fy0 - 12 - ky;
@@ -2205,7 +2313,7 @@ display:
           const int top_y = show_logo_now ? (portrait ? 136 : 118) : 34;
           const int box_h = BH - 98 - top_y;
           card(m, top_y, BW - 2 * m, box_h, false);
-          it.print(BW / 2, top_y + 24, id(f_label), S, TextAlign::TOP_CENTER, wd);
+          it.print(BW / 2, top_y + 24, id(f_label), S, TextAlign::TOP_CENTER, wd_line.c_str());
           std::string time_s = std::string(hh) + ":" + mi;
           it.print(BW / 2, top_y + box_h / 2 - 10, portrait ? id(f_timer) : id(f_clock), S, TextAlign::CENTER, time_s.c_str());
           it.print(BW / 2, top_y + box_h - 36, id(f_medium), S, TextAlign::BOTTOM_CENTER, date_str);
@@ -2213,14 +2321,14 @@ display:
           // Classic v50 Clock Design
           if (portrait) {
             const int off = show_logo_now ? 132 : 40;
-            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wd);
+            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
             it.print(BW / 2, off + 28, id(f_clock), S, TextAlign::TOP_CENTER, hh);
             esphome::inkapp::fast_fill(it, BW / 2 - 90, off + 246, 180, 8, S);
             it.print(BW / 2, off + 260, id(f_clock), S, TextAlign::TOP_CENTER, mi);
             it.print(BW / 2, off + 488, id(f_heading), S, TextAlign::TOP_CENTER, date_str);
           } else {
             const int off = show_logo_now ? 116 : 24;
-            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wd);
+            it.print(BW / 2, off, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
             std::string time_s = std::string(hh) + ":" + mi;
             it.print(BW / 2, off + 18, id(f_clock), S, TextAlign::TOP_CENTER, time_s.c_str());
             it.print(BW / 2, off + 232, id(f_heading), S, TextAlign::TOP_CENTER, date_str);
@@ -2258,7 +2366,7 @@ display:
       const int hdr_h = portrait ? 80 : 64;
       esphome::inkapp::fast_fill(it, 0, 0, BW, hdr_h, S);
       it.print(10, hdr_h / 2, id(i_medium), W, TextAlign::CENTER_LEFT, "\U000F0141");
-      std::string right_s = (now.is_valid() ? now.strftime("%H:%M") : std::string("--:--")) + " · " + bat_s;
+      std::string right_s = (now.is_valid() ? fmt_time(now.hour, now.minute, true) : std::string("--:--")) + " · " + bat_s;
       const int lockw = id(touch_locked) ? 34 : 0;
       auto *rf = portrait ? id(f_label) : id(f_text_b);
       const int rb = text_w(right_s, rf);
@@ -2531,17 +2639,17 @@ display:
           const int r2 = r1 + bh + gap, bw2 = (BW - 2 * m - gap) / 2;
 
           if (tmod == 2) {
-            char wbuf[12];
-            snprintf(wbuf, sizeof(wbuf), "%02d:%02d", id(alarm_hh), id(alarm_mm));
+            std::string wbuf = fmt_time(id(alarm_hh), id(alarm_mm), false);
             const bool inv = id(alarm_active) || id(alarm_on);
             if (id(alarm_active)) rrect(m, y0, BW - 2 * m, ah, 16, S);
             else card(m, y0, BW - 2 * m, ah, false);
             auto fg = id(alarm_active) ? W : S;
             int zy = y0 + (ah - 170) / 2;
-            it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, wbuf);
+            it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, wbuf.c_str());
             std::string wsub = id(alarm_active)
               ? "Alarm ringing! Press OK"
               : (id(alarm_on) ? "Alarm enabled" : "Alarm off");
+            if (use_12h) wsub = std::string(ampm_of(id(alarm_hh))) + " · " + wsub;
             it.print(BW / 2, zy + 144, id(f_medium), fg, TextAlign::TOP_CENTER, wsub.c_str());
 
             const char *wl[] = {"-1 h", "+1 h", "-5 m", "+5 m"};
@@ -2719,38 +2827,51 @@ display:
             button_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "Guide", false); zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "page:17");
             button_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "Setup", false); zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "app:dashboard:setup");
           } else {
+            static const char *const TZ_NAMES[9] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET"};
+            const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 9) ? id(tz_index) : 0;
+            const int lbl6 = 16;
+            const int step6 = avail_s / 6;
+            const int bh6 = std::max(28, step6 - lbl6 - 5);
+
             it.print(m, y, id(f_label), S, "CLOCK DESIGN");
-            button_text(m, y + lbl_h, bw3, bh5, "Classic", id(clock_style) == 0); zone(m, y + lbl_h, bw3, bh5, "clockstyle:0");
-            button_text(m + bw3 + gap, y + lbl_h, bw3, bh5, "Minimal", id(clock_style) == 1); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "clockstyle:1");
-            button_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "Analog", id(clock_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "clockstyle:2");
-            y += step5;
+            button_text(m, y + lbl6, bw3, bh6, "Classic", id(clock_style) == 0); zone(m, y + lbl6, bw3, bh6, "clockstyle:0");
+            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Minimal", id(clock_style) == 1); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "clockstyle:1");
+            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Analog", id(clock_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "clockstyle:2");
+            y += step6;
+
+            it.print(m, y, id(f_label), S, "TIME FORMAT & TIME ZONE");
+            button_text(m, y + lbl6, bw3, bh6, "12-Hour", use_12h); zone(m, y + lbl6, bw3, bh6, "timefmt:12");
+            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "24-Hour", !use_12h); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "timefmt:24");
+            std::string tz_lbl = std::string("TZ: ") + TZ_NAMES[tz_i] + " ›";
+            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, tz_lbl, false); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "tz:1");
+            y += step6;
 
             it.print(m, y, id(f_label), S, "SPOTIFY COVER ON CLOCK");
-            button_text(m, y + lbl_h, bw, bh5, "Enabled", id(spotify_clock)); zone(m, y + lbl_h, bw, bh5, "spotclock:1");
-            button_text(m + bw + gap, y + lbl_h, bw, bh5, "Off", !id(spotify_clock)); zone(m + bw + gap, y + lbl_h, bw, bh5, "spotclock:0");
-            y += step5;
+            button_text(m, y + lbl6, bw, bh6, "Enabled", id(spotify_clock)); zone(m, y + lbl6, bw, bh6, "spotclock:1");
+            button_text(m + bw + gap, y + lbl6, bw, bh6, "Off", !id(spotify_clock)); zone(m + bw + gap, y + lbl6, bw, bh6, "spotclock:0");
+            y += step6;
 
             it.print(m, y, id(f_label), S, "NIGHT MODE & SCHEDULE");
-            button_text(m, y + lbl_h, bw4, bh5, id(night_enabled) ? "On" : "Off", id(night_enabled));
-            zone(m, y + lbl_h, bw4, bh5, id(night_enabled) ? "night:0" : "night:1");
-            button_text(m + bw4 + gap, y + lbl_h, bw4, bh5, "22-06", id(night_from) == 22 && id(night_to) == 6);
-            zone(m + bw4 + gap, y + lbl_h, bw4, bh5, "nighttime:22:6");
-            button_text(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "23-06", id(night_from) == 23 && id(night_to) == 6);
-            zone(m + 2 * (bw4 + gap), y + lbl_h, bw4, bh5, "nighttime:23:6");
-            button_text(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "00-07", id(night_from) == 0 && id(night_to) == 7);
-            zone(m + 3 * (bw4 + gap), y + lbl_h, bw4, bh5, "nighttime:0:7");
-            y += step5;
+            button_text(m, y + lbl6, bw4, bh6, id(night_enabled) ? "On" : "Off", id(night_enabled));
+            zone(m, y + lbl6, bw4, bh6, id(night_enabled) ? "night:0" : "night:1");
+            button_text(m + bw4 + gap, y + lbl6, bw4, bh6, use_12h ? "10p-6a" : "22-06", id(night_from) == 22 && id(night_to) == 6);
+            zone(m + bw4 + gap, y + lbl6, bw4, bh6, "nighttime:22:6");
+            button_text(m + 2 * (bw4 + gap), y + lbl6, bw4, bh6, use_12h ? "11p-6a" : "23-06", id(night_from) == 23 && id(night_to) == 6);
+            zone(m + 2 * (bw4 + gap), y + lbl6, bw4, bh6, "nighttime:23:6");
+            button_text(m + 3 * (bw4 + gap), y + lbl6, bw4, bh6, use_12h ? "12a-7a" : "00-07", id(night_from) == 0 && id(night_to) == 7);
+            zone(m + 3 * (bw4 + gap), y + lbl6, bw4, bh6, "nighttime:0:7");
+            y += step6;
 
             it.print(m, y, id(f_label), S, "NIGHT DISPLAY");
-            button_text(m, y + lbl_h, bw3, bh5, "Logo", id(night_style) == 0); zone(m, y + lbl_h, bw3, bh5, "nightstyle:0");
-            button_text(m + bw3 + gap, y + lbl_h, bw3, bh5, "Clock", id(night_style) == 1); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "nightstyle:1");
-            button_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "Sleep", id(night_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "nightstyle:2");
-            y += step5;
+            button_text(m, y + lbl6, bw3, bh6, "Logo", id(night_style) == 0); zone(m, y + lbl6, bw3, bh6, "nightstyle:0");
+            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Clock", id(night_style) == 1); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "nightstyle:1");
+            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Sleep", id(night_style) == 2); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "nightstyle:2");
+            y += step6;
 
             it.print(m, y, id(f_label), S, "GHOSTING GUARD (FULL REFRESH)");
-            button_text(m, y + lbl_h, bw3, bh5, "Auto (12)", id(ghost_guard)); zone(m, y + lbl_h, bw3, bh5, "ghost:1");
-            button_text(m + bw3 + gap, y + lbl_h, bw3, bh5, "Partial", !id(ghost_guard)); zone(m + bw3 + gap, y + lbl_h, bw3, bh5, "ghost:0");
-            button_text(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "Clean Now", false); zone(m + 2 * (bw3 + gap), y + lbl_h, bw3, bh5, "ghost:now");
+            button_text(m, y + lbl6, bw3, bh6, "Auto (12)", id(ghost_guard)); zone(m, y + lbl6, bw3, bh6, "ghost:1");
+            button_text(m + bw3 + gap, y + lbl6, bw3, bh6, "Partial", !id(ghost_guard)); zone(m + bw3 + gap, y + lbl6, bw3, bh6, "ghost:0");
+            button_text(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "Clean Now", false); zone(m + 2 * (bw3 + gap), y + lbl6, bw3, bh6, "ghost:now");
           }
           break;
         }
