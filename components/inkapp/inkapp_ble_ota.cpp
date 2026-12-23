@@ -1,6 +1,13 @@
 // BLE OTA firmware update server (Bluedroid GATTS) for Inkotope (reTerminal Sticky).
 // Coexists with the existing BLE HID GATT client: advertised as "Inkotope-OTA" only when
 // explicitly enabled from Settings -> Wireless.
+//
+// Threading model (prevents BTC_TASK stack overflow & flash-erase BLE disconnects):
+//   - gatts_cb_ (BTC_TASK) ONLY validates frames and copies incoming chunks into a PSRAM
+//     ring buffer. It never performs flash I/O or sends GATT notifications directly.
+//   - A dedicated FreeRTOS task ("ink_ble_ota", 8 KB stack) performs all esp_ota_* calls
+//     using OTA_WITH_SEQUENTIAL_WRITES and yields between 4 KB flash writes.
+//   - ble_ota_loop() (main loop) sends throttled GATT status notifications and handles reboot.
 #include "inkapp_ble_ota.h"
 
 #include <atomic>
@@ -16,9 +23,13 @@
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatts_api.h>
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 #define INK_BLE_OTA 1
 #endif
 
@@ -27,17 +38,136 @@ namespace inkapp {
 
 static const char *const TAG = "inkapp.ble_ota";
 
-static std::atomic<int> g_state{0};     // 0 idle, 1 adv, 2 conn, 3 rx, 4 verify, 5 ok, 6 err
+// 0 idle, 1 adv, 2 conn, 3 rx, 4 verify, 5 ok, 6 err
+static std::atomic<int> g_state{0};
 static std::atomic<int> g_pct{0};
 static std::atomic<bool> g_active{false};
-static uint32_t g_received = 0;
-static uint32_t g_total = 0;
-static uint32_t g_expected_crc = 0;
-static uint32_t g_crc = 0xFFFFFFFFu;
-static uint32_t g_reboot_at = 0;
+static std::atomic<bool> g_accept_data{false};
+static std::atomic<uint32_t> g_rx_bytes{0};
+static std::atomic<uint32_t> g_written_bytes{0};
+static std::atomic<uint32_t> g_total{0};
+static std::atomic<uint32_t> g_expected_crc{0};
+static std::atomic<uint32_t> g_reboot_at{0};
 static std::string g_err;
 
 #ifdef INK_BLE_OTA
+static SemaphoreHandle_t g_mtx = nullptr;
+static TaskHandle_t g_ota_task = nullptr;
+
+// PSRAM ring buffer (absorbs BLE bursts cleanly while QSPI flash writes happen)
+static uint8_t *g_ring = nullptr;
+static size_t g_ring_cap = 0;
+static size_t g_ring_head = 0;
+static size_t g_ring_tail = 0;
+static size_t g_ring_len = 0;
+
+// Pending control commands for the writer task (serialized by g_mtx)
+static bool g_cmd_begin = false;
+static bool g_cmd_finish = false;
+static bool g_cmd_abort = false;
+static uint32_t g_pending_total = 0;
+static uint32_t g_pending_crc = 0;
+
+static void ensure_mtx_() {
+  if (g_mtx == nullptr)
+    g_mtx = xSemaphoreCreateMutex();
+}
+
+static void set_err_(const std::string &msg) {
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  g_err = msg;
+  xSemaphoreGive(g_mtx);
+}
+
+static std::string get_err_() {
+  if (g_mtx == nullptr)
+    return "";
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  std::string out = g_err;
+  xSemaphoreGive(g_mtx);
+  return out;
+}
+
+static bool ensure_ring_() {
+  if (g_ring != nullptr)
+    return true;
+  // 512 KB in PSRAM (with fallback to 64 KB internal RAM if PSRAM allocation fails)
+  const size_t want_ps = 512 * 1024;
+  g_ring = static_cast<uint8_t *>(heap_caps_malloc(want_ps, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (g_ring != nullptr) {
+    g_ring_cap = want_ps;
+    return true;
+  }
+  const size_t want_int = 64 * 1024;
+  g_ring = static_cast<uint8_t *>(heap_caps_malloc(want_int, MALLOC_CAP_8BIT));
+  if (g_ring != nullptr) {
+    g_ring_cap = want_int;
+    return true;
+  }
+  return false;
+}
+
+static void free_ring_() {
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  g_ring_head = g_ring_tail = g_ring_len = 0;
+  if (g_ring != nullptr) {
+    free(g_ring);
+    g_ring = nullptr;
+    g_ring_cap = 0;
+  }
+  xSemaphoreGive(g_mtx);
+}
+
+static bool ring_push_(const uint8_t *data, size_t len) {
+  if (len == 0)
+    return false;
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  if (g_ring == nullptr || len > (g_ring_cap - g_ring_len)) {
+    xSemaphoreGive(g_mtx);
+    return false;
+  }
+  size_t first = std::min(len, g_ring_cap - g_ring_head);
+  memcpy(g_ring + g_ring_head, data, first);
+  if (len > first)
+    memcpy(g_ring, data + first, len - first);
+  g_ring_head = (g_ring_head + len) % g_ring_cap;
+  g_ring_len += len;
+  xSemaphoreGive(g_mtx);
+  return true;
+}
+
+static size_t ring_pop_(uint8_t *dst, size_t max_len) {
+  if (max_len == 0)
+    return 0;
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  if (g_ring == nullptr) {
+    xSemaphoreGive(g_mtx);
+    return 0;
+  }
+  size_t take = std::min(max_len, g_ring_len);
+  if (take > 0) {
+    size_t first = std::min(take, g_ring_cap - g_ring_tail);
+    memcpy(dst, g_ring + g_ring_tail, first);
+    if (take > first)
+      memcpy(dst + first, g_ring, take - first);
+    g_ring_tail = (g_ring_tail + take) % g_ring_cap;
+    g_ring_len -= take;
+  }
+  xSemaphoreGive(g_mtx);
+  return take;
+}
+
+static void ring_clear_() {
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  g_ring_head = g_ring_tail = g_ring_len = 0;
+  xSemaphoreGive(g_mtx);
+}
+
 static uint32_t crc32_step_(uint32_t crc, const uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; i++) {
     crc ^= data[i];
@@ -108,13 +238,11 @@ static const esp_gatts_attr_db_t g_gatt_db[IDX_COUNT] = {
 static uint16_t g_handles[IDX_COUNT] = {0};
 static esp_gatt_if_t g_gatts_if = ESP_GATT_IF_NONE;
 static uint16_t g_conn_id = 0;
-static bool g_connected = false;
+static std::atomic<bool> g_connected{false};
 static bool g_app_registered = false;
-static bool g_table_ready = false;
+static std::atomic<bool> g_table_ready{false};
 static uint8_t g_adv_ready = 0;  // bit0 = adv data, bit1 = scan rsp
-static esp_ota_handle_t g_ota_handle = 0;
-static const esp_partition_t *g_ota_part = nullptr;
-static bool g_ota_open = false;
+static int g_last_notify_state = -1;
 static int g_last_notify_pct = -1;
 static uint32_t g_last_notify_ms = 0;
 
@@ -155,157 +283,299 @@ static void start_adv_() {
 static void pack_status_(uint8_t out[10]) {
   out[0] = (uint8_t) g_state.load();
   out[1] = (uint8_t) g_pct.load();
-  memcpy(out + 2, &g_received, 4);
-  memcpy(out + 6, &g_total, 4);
+  uint32_t rx = g_written_bytes.load();
+  uint32_t tot = g_total.load();
+  memcpy(out + 2, &rx, 4);
+  memcpy(out + 6, &tot, 4);
 }
 
-static void notify_status_(bool force) {
-  if (!g_table_ready || g_gatts_if == ESP_GATT_IF_NONE)
+static void send_status_if_needed_(bool force) {
+  if (!g_table_ready.load() || g_gatts_if == ESP_GATT_IF_NONE)
     return;
+  int st = g_state.load();
+  int pct = g_pct.load();
+  uint32_t now = millis();
+  if (!force && st == g_last_notify_state && pct == g_last_notify_pct && (now - g_last_notify_ms < 1000))
+    return;
+  if (!force && st == g_last_notify_state && (now - g_last_notify_ms < 350))
+    return;
+  g_last_notify_state = st;
+  g_last_notify_pct = pct;
+  g_last_notify_ms = now;
+
   uint8_t buf[10];
   pack_status_(buf);
   esp_ble_gatts_set_attr_value(g_handles[IDX_STAT_VAL], sizeof(buf), buf);
-  if (!g_connected || !(g_cccd[0] & 0x01))
-    return;
-  uint32_t now = millis();
-  int pct = g_pct.load();
-  if (!force && pct == g_last_notify_pct && (now - g_last_notify_ms < 500))
-    return;
-  g_last_notify_pct = pct;
-  g_last_notify_ms = now;
-  esp_ble_gatts_send_indicate(g_gatts_if, g_conn_id, g_handles[IDX_STAT_VAL], sizeof(buf), buf, false);
+  if (g_connected.load() && (g_cccd[0] & 0x01)) {
+    esp_ble_gatts_send_indicate(g_gatts_if, g_conn_id, g_handles[IDX_STAT_VAL], sizeof(buf), buf, false);
+  }
 }
 
-static void ota_abort_() {
-  if (g_ota_open) {
-    esp_ota_abort(g_ota_handle);
-    g_ota_open = false;
-    g_ota_handle = 0;
+// Dedicated FreeRTOS task: ALL esp_ota_* flash operations happen here, never in BTC_TASK
+static void ota_writer_task_(void * /*arg*/) {
+  esp_ota_handle_t ota_handle = 0;
+  const esp_partition_t *ota_part = nullptr;
+  bool ota_open = false;
+  uint32_t crc = 0xFFFFFFFFu;
+  uint32_t expected_crc = 0;
+  uint32_t total = 0;
+  uint32_t written = 0;
+  uint8_t *chunk = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_8BIT));
+
+  auto abort_session = [&]() {
+    if (ota_open) {
+      esp_ota_abort(ota_handle);
+      ota_open = false;
+      ota_handle = 0;
+    }
+    ring_clear_();
+    g_accept_data.store(false);
+    crc = 0xFFFFFFFFu;
+    written = 0;
+    total = 0;
+    g_rx_bytes.store(0);
+    g_written_bytes.store(0);
+    g_total.store(0);
+    g_pct.store(0);
+  };
+
+  for (;;) {
+    bool do_abort = false, do_begin = false, do_finish = false;
+    uint32_t new_total = 0, new_crc = 0;
+
+    ensure_mtx_();
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    if (g_cmd_abort) {
+      do_abort = true;
+      g_cmd_abort = false;
+      g_cmd_begin = false;
+      g_cmd_finish = false;
+    } else if (g_cmd_begin) {
+      do_begin = true;
+      g_cmd_begin = false;
+      g_cmd_finish = false;
+      new_total = g_pending_total;
+      new_crc = g_pending_crc;
+    } else if (g_cmd_finish) {
+      do_finish = true;
+      // Leave g_cmd_finish true only if ring isn't empty yet; handled below
+    }
+    xSemaphoreGive(g_mtx);
+
+    if (do_abort) {
+      abort_session();
+      if (g_active.load() && g_state.load() != 6)
+        g_state.store(g_connected.load() ? 2 : 1);
+      else if (!g_active.load())
+        g_state.store(0);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    if (do_begin) {
+      abort_session();
+      set_err_("");
+      if (!ensure_ring_() || chunk == nullptr) {
+        set_err_("Out of memory");
+        g_state.store(6);
+        continue;
+      }
+      ota_part = esp_ota_get_next_update_partition(nullptr);
+      if (ota_part == nullptr || new_total == 0 || new_total > ota_part->size) {
+        set_err_("Invalid image size");
+        g_state.store(6);
+        ESP_LOGE(TAG, "OTA reject: size=%u", (unsigned) new_total);
+        continue;
+      }
+      // Sequential writes avoid blocking the CPU for 10+ seconds erasing 3.2 MB upfront
+#ifdef OTA_WITH_SEQUENTIAL_WRITES
+      esp_err_t e = esp_ota_begin(ota_part, OTA_WITH_SEQUENTIAL_WRITES, &ota_handle);
+#else
+      esp_err_t e = esp_ota_begin(ota_part, OTA_SIZE_UNKNOWN, &ota_handle);
+#endif
+      if (e != ESP_OK) {
+        set_err_(esp_err_to_name(e));
+        g_state.store(6);
+        ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(e));
+        continue;
+      }
+      ota_open = true;
+      total = new_total;
+      expected_crc = new_crc;
+      crc = 0xFFFFFFFFu;
+      written = 0;
+      g_total.store(total);
+      g_expected_crc.store(expected_crc);
+      g_rx_bytes.store(0);
+      g_written_bytes.store(0);
+      g_pct.store(0);
+      g_accept_data.store(true);
+      g_state.store(3);
+      ESP_LOGI(TAG, "OTA started: %u bytes, crc=0x%08x (ring=%u KB)",
+               (unsigned) total, (unsigned) expected_crc, (unsigned) (g_ring_cap / 1024));
+    }
+
+    // Drain incoming BLE bytes from PSRAM ring buffer in 4 KB chunks
+    if (ota_open && chunk != nullptr) {
+      size_t n = ring_pop_(chunk, 4096);
+      if (n > 0) {
+        if (written + n > total) {
+          abort_session();
+          set_err_("Overflow");
+          g_state.store(6);
+          continue;
+        }
+        esp_err_t e = esp_ota_write(ota_handle, chunk, n);
+        if (e != ESP_OK) {
+          ESP_LOGE(TAG, "esp_ota_write failed at %u: %s", (unsigned) written, esp_err_to_name(e));
+          abort_session();
+          set_err_(esp_err_to_name(e));
+          g_state.store(6);
+          continue;
+        }
+        crc = crc32_step_(crc, chunk, n);
+        written += n;
+        g_written_bytes.store(written);
+        int pct = total ? (int) ((uint64_t) written * 100 / total) : 0;
+        g_pct.store(std::min(100, pct));
+        // Yield briefly after every 4 KB flash write so BLE, Wi-Fi, and WDT stay responsive
+        vTaskDelay(pdMS_TO_TICKS(5));
+        continue;
+      }
+    }
+
+    if (do_finish) {
+      // Wait until ring buffer is completely drained (checked above)
+      xSemaphoreTake(g_mtx, portMAX_DELAY);
+      bool still_has = (g_ring_len > 0);
+      if (!still_has)
+        g_cmd_finish = false;
+      xSemaphoreGive(g_mtx);
+      if (still_has) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+        continue;
+      }
+      g_accept_data.store(false);
+      if (!ota_open) {
+        set_err_("No active OTA");
+        g_state.store(6);
+        continue;
+      }
+      g_state.store(4);
+      uint32_t final_crc = crc ^ 0xFFFFFFFFu;
+      if (written != total) {
+        ESP_LOGE(TAG, "Incomplete OTA: got %u want %u", (unsigned) written, (unsigned) total);
+        abort_session();
+        set_err_("Incomplete upload");
+        g_state.store(6);
+        continue;
+      }
+      if (expected_crc != 0 && final_crc != expected_crc) {
+        ESP_LOGE(TAG, "CRC mismatch: got 0x%08x want 0x%08x", (unsigned) final_crc, (unsigned) expected_crc);
+        abort_session();
+        set_err_("CRC32 mismatch");
+        g_state.store(6);
+        continue;
+      }
+      esp_err_t e = esp_ota_end(ota_handle);
+      ota_open = false;
+      ota_handle = 0;
+      if (e != ESP_OK) {
+        abort_session();
+        set_err_(std::string("Verify: ") + esp_err_to_name(e));
+        g_state.store(6);
+        continue;
+      }
+      e = esp_ota_set_boot_partition(ota_part);
+      if (e != ESP_OK) {
+        abort_session();
+        set_err_(std::string("Boot part: ") + esp_err_to_name(e));
+        g_state.store(6);
+        continue;
+      }
+      g_pct.store(100);
+      g_state.store(5);
+      g_reboot_at.store(millis() + 2200);
+      ESP_LOGI(TAG, "OTA success (%u bytes), rebooting shortly", (unsigned) written);
+    }
+
+    // Idle wait
+    if (!g_active.load() && !ota_open) {
+      free_ring_();
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
   }
-  g_received = 0;
-  g_total = 0;
-  g_crc = 0xFFFFFFFFu;
-  g_pct.store(0);
 }
 
 static void handle_ctrl_(const uint8_t *val, uint16_t len) {
   if (len < 1)
     return;
   uint8_t cmd = val[0];
+  ensure_mtx_();
   if (cmd == 0x01) {
     // BEGIN: [0x01, uint32_le size, uint32_le crc32]
     if (len < 9) {
-      g_err = "Bad BEGIN frame";
+      set_err_("Bad BEGIN frame");
       g_state.store(6);
-      notify_status_(true);
       return;
     }
-    ota_abort_();
-    g_err.clear();
-    memcpy(&g_total, val + 1, 4);
-    memcpy(&g_expected_crc, val + 5, 4);
-    g_ota_part = esp_ota_get_next_update_partition(nullptr);
-    if (g_ota_part == nullptr || g_total == 0 || g_total > g_ota_part->size) {
-      g_err = "Invalid image size";
-      g_state.store(6);
-      ESP_LOGE(TAG, "OTA reject: size=%u", (unsigned) g_total);
-      notify_status_(true);
-      return;
-    }
-    esp_err_t e = esp_ota_begin(g_ota_part, g_total, &g_ota_handle);
-    if (e != ESP_OK) {
-      g_err = esp_err_to_name(e);
-      g_state.store(6);
-      ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(e));
-      notify_status_(true);
-      return;
-    }
-    g_ota_open = true;
-    g_received = 0;
-    g_crc = 0xFFFFFFFFu;
+    uint32_t tot = 0, crc = 0;
+    memcpy(&tot, val + 1, 4);
+    memcpy(&crc, val + 5, 4);
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_pending_total = tot;
+    g_pending_crc = crc;
+    g_cmd_begin = true;
+    g_cmd_finish = false;
+    g_cmd_abort = false;
+    xSemaphoreGive(g_mtx);
+    g_accept_data.store(false);
+    g_total.store(tot);
+    g_written_bytes.store(0);
+    g_rx_bytes.store(0);
     g_pct.store(0);
-    g_state.store(3);
-    ESP_LOGI(TAG, "OTA started: %u bytes, crc=0x%08x", (unsigned) g_total, (unsigned) g_expected_crc);
-    notify_status_(true);
   } else if (cmd == 0x02) {
     // FINISH
-    if (!g_ota_open) {
-      g_err = "No active OTA";
-      g_state.store(6);
-      notify_status_(true);
-      return;
-    }
-    g_state.store(4);
-    notify_status_(true);
-    uint32_t final_crc = g_crc ^ 0xFFFFFFFFu;
-    if (g_received != g_total) {
-      ota_abort_();
-      g_err = "Incomplete upload";
-      g_state.store(6);
-      notify_status_(true);
-      return;
-    }
-    if (g_expected_crc != 0 && final_crc != g_expected_crc) {
-      ESP_LOGE(TAG, "CRC mismatch: got 0x%08x want 0x%08x", (unsigned) final_crc, (unsigned) g_expected_crc);
-      ota_abort_();
-      g_err = "CRC32 mismatch";
-      g_state.store(6);
-      notify_status_(true);
-      return;
-    }
-    esp_err_t e = esp_ota_end(g_ota_handle);
-    g_ota_open = false;
-    g_ota_handle = 0;
-    if (e != ESP_OK) {
-      g_err = std::string("Verify: ") + esp_err_to_name(e);
-      g_state.store(6);
-      notify_status_(true);
-      return;
-    }
-    e = esp_ota_set_boot_partition(g_ota_part);
-    if (e != ESP_OK) {
-      g_err = std::string("Boot part: ") + esp_err_to_name(e);
-      g_state.store(6);
-      notify_status_(true);
-      return;
-    }
-    g_pct.store(100);
-    g_state.store(5);
-    g_reboot_at = millis() + 1800;
-    ESP_LOGI(TAG, "OTA success (%u bytes), rebooting shortly", (unsigned) g_received);
-    notify_status_(true);
+    g_accept_data.store(false);
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_cmd_finish = true;
+    xSemaphoreGive(g_mtx);
   } else if (cmd == 0x03) {
     // ABORT
-    ota_abort_();
-    g_err.clear();
-    g_state.store(g_connected ? 2 : (g_active.load() ? 1 : 0));
-    notify_status_(true);
+    g_accept_data.store(false);
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_cmd_abort = true;
+    xSemaphoreGive(g_mtx);
+    set_err_("");
   }
 }
 
 static void handle_data_(const uint8_t *val, uint16_t len) {
-  if (!g_ota_open || len == 0)
+  if (!g_accept_data.load() || len == 0)
     return;
-  if (g_received + len > g_total) {
-    ota_abort_();
-    g_err = "Overflow";
+  uint32_t rx = g_rx_bytes.load();
+  uint32_t tot = g_total.load();
+  if (tot == 0 || rx + len > tot) {
+    g_accept_data.store(false);
+    set_err_("Overflow");
     g_state.store(6);
-    notify_status_(true);
+    ensure_mtx_();
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_cmd_abort = true;
+    xSemaphoreGive(g_mtx);
     return;
   }
-  esp_err_t e = esp_ota_write(g_ota_handle, val, len);
-  if (e != ESP_OK) {
-    ota_abort_();
-    g_err = esp_err_to_name(e);
+  if (!ring_push_(val, len)) {
+    g_accept_data.store(false);
+    set_err_("Buffer full");
     g_state.store(6);
-    notify_status_(true);
+    ensure_mtx_();
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_cmd_abort = true;
+    xSemaphoreGive(g_mtx);
     return;
   }
-  g_crc = crc32_step_(g_crc, val, len);
-  g_received += len;
-  int pct = g_total ? (int) ((uint64_t) g_received * 100 / g_total) : 0;
-  g_pct.store(std::min(100, pct));
-  notify_status_(g_received == g_total || (pct % 4 == 0 && pct != g_last_notify_pct));
+  g_rx_bytes.store(rx + len);
 }
 
 static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param) {
@@ -323,44 +593,46 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
     case ESP_GATTS_CREAT_ATTR_TAB_EVT:
       if (param->add_attr_tab.status == ESP_GATT_OK && param->add_attr_tab.num_handle == IDX_COUNT) {
         memcpy(g_handles, param->add_attr_tab.handles, sizeof(g_handles));
-        g_table_ready = true;
+        g_table_ready.store(true);
         esp_ble_gatts_start_service(g_handles[IDX_SVC]);
-        notify_status_(true);
         if (g_active.load())
           start_adv_();
       }
       break;
     case ESP_GATTS_CONNECT_EVT:
       g_conn_id = param->connect.conn_id;
-      g_connected = true;
+      g_connected.store(true);
       g_cccd[0] = g_cccd[1] = 0;
-      g_err.clear();
+      set_err_("");
       if (g_active.load()) {
         g_state.store(2);
-        // Request lower connection interval for faster firmware upload
+        // Balanced fast connection interval with generous 10s supervision timeout
+        // so flash erases and Wi-Fi coexistence never drop the link.
         esp_ble_conn_update_params_t p{};
         memcpy(p.bda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
-        p.min_int = 0x06;  // 7.5 ms
-        p.max_int = 0x0C;  // 15 ms
+        p.min_int = 0x0C;  // 15 ms
+        p.max_int = 0x18;  // 30 ms
         p.latency = 0;
-        p.timeout = 400;   // 4 s
+        p.timeout = 1000;  // 10 s
         esp_ble_gap_update_conn_params(&p);
-        notify_status_(true);
       }
       break;
     case ESP_GATTS_DISCONNECT_EVT:
-      g_connected = false;
+      g_connected.store(false);
       g_cccd[0] = g_cccd[1] = 0;
-      if (g_ota_open) {
-        ota_abort_();
-        g_err = "Disconnected";
-        ESP_LOGW(TAG, "Client disconnected during OTA; aborted");
-      }
-      if (g_active.load() && g_state.load() != 5) {
-        g_state.store(1);
-        start_adv_();
-      } else if (!g_active.load()) {
-        g_state.store(0);
+      g_accept_data.store(false);
+      ensure_mtx_();
+      xSemaphoreTake(g_mtx, portMAX_DELAY);
+      g_cmd_abort = true;
+      xSemaphoreGive(g_mtx);
+      if (g_state.load() != 5) {
+        set_err_("Disconnected");
+        if (g_active.load()) {
+          g_state.store(1);
+          start_adv_();
+        } else {
+          g_state.store(0);
+        }
       }
       break;
     case ESP_GATTS_WRITE_EVT:
@@ -373,7 +645,6 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
       } else if (param->write.handle == g_handles[IDX_STAT_CCCD] && param->write.len >= 2) {
         g_cccd[0] = param->write.value[0];
         g_cccd[1] = param->write.value[1];
-        notify_status_(true);
       }
       break;
     case ESP_GATTS_READ_EVT:
@@ -393,11 +664,11 @@ void ble_ota_gap_event(int event, void * /*param*/) {
 #ifdef INK_BLE_OTA
   if (event == ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT) {
     g_adv_ready |= 1;
-    if (g_adv_ready == 3 && g_active.load() && !g_connected)
+    if (g_adv_ready == 3 && g_active.load() && !g_connected.load())
       esp_ble_gap_start_advertising(&g_adv_params);
   } else if (event == ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT) {
     g_adv_ready |= 2;
-    if (g_adv_ready == 3 && g_active.load() && !g_connected)
+    if (g_adv_ready == 3 && g_active.load() && !g_connected.load())
       esp_ble_gap_start_advertising(&g_adv_params);
   }
 #else
@@ -410,28 +681,38 @@ bool ble_ota_start() {
   if (g_active.load())
     return true;
   if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) {
-    g_err = "Bluetooth stack not ready";
+    set_err_("Bluetooth stack not ready");
     g_state.store(6);
     return false;
   }
-  g_err.clear();
+  ensure_mtx_();
+  if (g_ota_task == nullptr) {
+    if (xTaskCreatePinnedToCore(ota_writer_task_, "ink_ble_ota", 8192, nullptr, 1, &g_ota_task, 1) != pdPASS) {
+      g_ota_task = nullptr;
+      set_err_("OTA task failed");
+      g_state.store(6);
+      return false;
+    }
+  }
+  set_err_("");
   g_pct.store(0);
-  g_received = 0;
-  g_total = 0;
+  g_rx_bytes.store(0);
+  g_written_bytes.store(0);
+  g_total.store(0);
+  g_accept_data.store(false);
   g_active.store(true);
   g_state.store(1);
   if (!g_app_registered) {
     esp_ble_gatts_register_callback(gatts_cb_);
     esp_ble_gatts_app_register(0x4F);
     g_app_registered = true;
-  } else if (g_table_ready) {
+  } else if (g_table_ready.load()) {
     start_adv_();
-    notify_status_(true);
   }
   ESP_LOGI(TAG, "BLE OTA advertising as Inkotope-OTA");
   return true;
 #else
-  g_err = "GATTS disabled";
+  set_err_("GATTS disabled");
   g_state.store(6);
   return false;
 #endif
@@ -440,11 +721,15 @@ bool ble_ota_start() {
 void ble_ota_stop() {
 #ifdef INK_BLE_OTA
   g_active.store(false);
-  g_reboot_at = 0;
-  ota_abort_();
-  g_err.clear();
+  g_accept_data.store(false);
+  g_reboot_at.store(0);
+  ensure_mtx_();
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  g_cmd_abort = true;
+  xSemaphoreGive(g_mtx);
+  set_err_("");
   esp_ble_gap_stop_advertising();
-  if (g_connected && g_gatts_if != ESP_GATT_IF_NONE)
+  if (g_connected.load() && g_gatts_if != ESP_GATT_IF_NONE)
     esp_ble_gatts_close(g_gatts_if, g_conn_id);
   g_state.store(0);
   ESP_LOGI(TAG, "BLE OTA stopped");
@@ -453,8 +738,12 @@ void ble_ota_stop() {
 
 void ble_ota_loop() {
 #ifdef INK_BLE_OTA
-  if (g_reboot_at != 0 && (int32_t) (millis() - g_reboot_at) >= 0) {
-    g_reboot_at = 0;
+  if (g_active.load() || g_state.load() == 5 || g_state.load() == 6) {
+    send_status_if_needed_(false);
+  }
+  uint32_t rb = g_reboot_at.load();
+  if (rb != 0 && (int32_t) (millis() - rb) >= 0) {
+    g_reboot_at.store(0);
     ESP_LOGI(TAG, "Rebooting into new BLE OTA firmware");
     esp_restart();
   }
@@ -470,15 +759,21 @@ std::string ble_ota_status_text() {
   char buf[64];
   switch (st) {
     case 0: return "Off";
-    case 1: return "Advertising: Inkotope-OTA";
-    case 2: return "Connected, waiting for file";
+    case 1: return "Ready: Inkotope-OTA";
+    case 2: return "Connected · Ready";
     case 3:
       snprintf(buf, sizeof(buf), "Uploading %d%% (%u/%u KB)", g_pct.load(),
-               (unsigned) (g_received / 1024), (unsigned) (g_total / 1024));
+               (unsigned) (g_written_bytes.load() / 1024), (unsigned) (g_total.load() / 1024));
       return std::string(buf);
-    case 4: return "Verifying firmware...";
+    case 4: return "Verifying CRC32...";
     case 5: return "Success! Rebooting...";
-    case 6: return g_err.empty() ? "OTA error" : ("Error: " + g_err);
+    case 6: {
+      std::string e;
+#ifdef INK_BLE_OTA
+      e = get_err_();
+#endif
+      return e.empty() ? "OTA error" : ("Error: " + e);
+    }
     default: return "Off";
   }
 }

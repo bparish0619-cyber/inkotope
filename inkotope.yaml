@@ -3072,7 +3072,7 @@ display:
             zone(m, row_y(3) + lbl_h, ota_btn_w, bh, "bleota:toggle");
             const int ota_sx = m + ota_btn_w + s_gap;
             const int ota_sw = m + s_w - ota_sx;
-            card(m, row_y(3) + lbl_h, ota_sw, bh, false);
+            card(ota_sx, row_y(3) + lbl_h, ota_sw, bh, false);
             auto *osf = pick_font(ota_stat, {id(f_text), id(f_label)}, ota_sw - 16);
             it.print(ota_sx + ota_sw / 2, row_y(3) + lbl_h + bh / 2, osf, S, TextAlign::CENTER,
                      fit_text(ota_stat, osf, ota_sw - 16).c_str());

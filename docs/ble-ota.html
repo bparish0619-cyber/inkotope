@@ -97,6 +97,7 @@
     const $ = id => document.getElementById(id);
     let device = null, ctrlChar = null, dataChar = null, statChar = null;
     let fwBytes = null, fwCrc = 0, uploading = false, aborted = false;
+    let devState = 0;
 
     function log(msg) {
       const t = new Date().toLocaleTimeString();
@@ -122,6 +123,16 @@
       $('btnAbort').disabled = !conn || !uploading;
     }
 
+    function onDisconnect(ev) {
+      if (device && ev.target !== device) return;
+      $('connState').textContent = 'Disconnected';
+      ctrlChar = dataChar = statChar = null;
+      uploading = false;
+      devState = 0;
+      log('Device disconnected.');
+      updateButtons();
+    }
+
     function onStatus(ev) {
       const v = ev.target.value;
       if (!v || v.byteLength < 10) return;
@@ -129,9 +140,12 @@
       const pct = v.getUint8(1);
       const rx = v.getUint32(2, true);
       const tot = v.getUint32(6, true);
+      devState = st;
       $('statusText').textContent = `${STATES[st] || st} · ${pct}% (${Math.round(rx/1024)} / ${Math.round(tot/1024)} KB)`;
       $('prog').value = pct;
     }
+
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     $('btnConnect').onclick = async () => {
       if (!navigator.bluetooth) {
@@ -140,25 +154,26 @@
       }
       try {
         log('Requesting Inkotope-OTA device...');
-        device = await navigator.bluetooth.requestDevice({
+        const picked = await navigator.bluetooth.requestDevice({
           filters: [{ name: 'Inkotope-OTA' }, { services: [SVC_UUID] }],
           optionalServices: [SVC_UUID],
         });
-        device.addEventListener('gattserverdisconnected', () => {
-          $('connState').textContent = 'Disconnected';
-          ctrlChar = dataChar = statChar = null;
-          uploading = false;
-          log('Device disconnected.');
-          updateButtons();
-        });
+        if (device) {
+          try { device.removeEventListener('gattserverdisconnected', onDisconnect); } catch (_) {}
+        }
+        device = picked;
+        device.removeEventListener('gattserverdisconnected', onDisconnect);
+        device.addEventListener('gattserverdisconnected', onDisconnect);
         const server = await device.gatt.connect();
         const svc = await server.getPrimaryService(SVC_UUID);
         ctrlChar = await svc.getCharacteristic(CTRL_UUID);
         dataChar = await svc.getCharacteristic(DATA_UUID);
         statChar = await svc.getCharacteristic(STAT_UUID);
         await statChar.startNotifications();
+        statChar.removeEventListener('characteristicvaluechanged', onStatus);
         statChar.addEventListener('characteristicvaluechanged', onStatus);
         $('connState').textContent = `Connected to ${device.name || 'Inkotope-OTA'}`;
+        devState = 2;
         log('Connected and ready.');
       } catch (e) {
         log('Connection failed: ' + e.message);
@@ -196,9 +211,12 @@
     };
 
     $('btnAbort').onclick = async () => {
+      if (!uploading) return;
       aborted = true;
       try {
-        if (ctrlChar) await ctrlChar.writeValue(new Uint8Array([0x03]));
+        if (ctrlChar && device && device.gatt && device.gatt.connected) {
+          await ctrlChar.writeValue(new Uint8Array([0x03]));
+        }
       } catch (e) {}
       log('Abort requested.');
     };
@@ -211,24 +229,38 @@
       $('prog').value = 0;
       const t0 = Date.now();
       try {
+        devState = 2;
         const begin = new ArrayBuffer(9);
         const dv = new DataView(begin);
         dv.setUint8(0, 0x01);
         dv.setUint32(1, fwBytes.length, true);
         dv.setUint32(5, fwCrc, true);
         await ctrlChar.writeValue(begin);
-        log('OTA session started.');
+        log('OTA session started. Waiting for device to prepare...');
+
+        // Wait up to 3s for background OTA task to finish esp_ota_begin and enter Receiving (state 3)
+        for (let i = 0; i < 30 && devState !== 3 && devState !== 6; i++) {
+          await sleep(100);
+          if (i % 5 === 4 && statChar && device && device.gatt && device.gatt.connected) {
+            try { onStatus({ target: { value: await statChar.readValue() } }); } catch (_) {}
+          }
+        }
+        if (devState === 6) throw new Error('Device rejected OTA start (check screen for error).');
+        if (devState !== 3) {
+          log('Proceeding with upload (notification delayed)...');
+        }
 
         let chunkSize = 180;
         let sent = 0;
         let batch = 0;
         while (sent < fwBytes.length) {
           if (aborted) throw new Error('Aborted by user');
+          if (devState === 6) throw new Error('Device reported OTA error (see Sticky screen).');
           const end = Math.min(fwBytes.length, sent + chunkSize);
           const slice = fwBytes.subarray(sent, end);
           try {
-            // Pace writes using an occasional write-with-response so the controller never overflows
-            if (dataChar.writeValueWithoutResponse && (batch % 16 !== 15)) {
+            // Pace writes using write-with-response every 8th chunk so BLE/flash never overflows
+            if (dataChar.writeValueWithoutResponse && (batch % 8 !== 7)) {
               await dataChar.writeValueWithoutResponse(slice);
             } else {
               await dataChar.writeValue(slice);
@@ -250,12 +282,14 @@
             $('statusText').textContent = `Sending ${pct}% (${Math.round(sent/1024)} / ${Math.round(fwBytes.length/1024)} KB · ${kbps} KB/s)`;
           }
         }
-        log('All bytes sent. Verifying CRC32 on device...');
+        log('All bytes sent. Waiting for flash & CRC32 verification...');
         await ctrlChar.writeValue(new Uint8Array([0x02]));
         log('FINISH sent! Device should verify and reboot automatically.');
       } catch (e) {
         log('Upload failed: ' + e.message);
-        try { await ctrlChar.writeValue(new Uint8Array([0x03])); } catch (_) {}
+        if (!aborted && ctrlChar && device && device.gatt && device.gatt.connected) {
+          try { await ctrlChar.writeValue(new Uint8Array([0x03])); } catch (_) {}
+        }
       }
       uploading = false;
       updateButtons();
