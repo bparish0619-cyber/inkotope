@@ -146,11 +146,40 @@ small{color:#555}
     <button onclick="clearAiKey('claude')">Clear</button>
   </div>
   <div class="ai-models">
-    <label>OpenAI STT Model <input type="text" id="aiModOpenaiStt" placeholder="gpt-transcribe"></label>
-    <label>OpenAI Summary Model <input type="text" id="aiModOpenai" placeholder="gpt-4o-mini"></label>
-    <label>Gemini Model <input type="text" id="aiModGemini" placeholder="gemini-2.5-flash"></label>
-    <label>Claude Model <input type="text" id="aiModClaude" placeholder="claude-sonnet-4-5"></label>
+    <label>OpenAI STT Model <input type="text" id="aiModOpenaiStt" list="dlOpenaiStt" placeholder="gpt-transcribe"></label>
+    <label>OpenAI Summary Model <input type="text" id="aiModOpenai" list="dlOpenai" placeholder="gpt-5.6-luna"></label>
+    <label>Gemini Model <input type="text" id="aiModGemini" list="dlGemini" placeholder="gemini-helium"></label>
+    <label>Claude Model <input type="text" id="aiModClaude" list="dlClaude" placeholder="claude-sonnet-5-6"></label>
   </div>
+  <datalist id="dlOpenaiStt">
+    <option value="gpt-transcribe">
+    <option value="gpt-live-transcribe">
+    <option value="gpt-4o-transcribe">
+    <option value="whisper-1">
+  </datalist>
+  <datalist id="dlOpenai">
+    <option value="gpt-5.6-luna">
+    <option value="gpt-5.6-terra">
+    <option value="gpt-5.6-sol">
+    <option value="gpt-5.4-mini">
+    <option value="gpt-5-mini">
+    <option value="gpt-4o-mini">
+  </datalist>
+  <datalist id="dlGemini">
+    <option value="gemini-helium">
+    <option value="gemini-4-hydrogen">
+    <option value="gemini-4-neon">
+    <option value="gemini-4-carbon">
+    <option value="gemini-4-argon">
+    <option value="gemini-3.5-transcribe">
+  </datalist>
+  <datalist id="dlClaude">
+    <option value="claude-sonnet-5-6">
+    <option value="claude-opus-5-6">
+    <option value="claude-sonnet-5-5">
+    <option value="claude-haiku-5-5">
+    <option value="claude-sonnet-4-5">
+  </datalist>
   <button id="aiSave" onclick="saveAi()">Save AI Settings</button>
 </div>
 <div class="card" id="list">…</div>
@@ -268,9 +297,9 @@ async function loadAi(){
     setKeyBadge('aiOkGemini',!!j.gemini_key);
     setKeyBadge('aiOkClaude',!!j.claude_key);
     $('aiModOpenaiStt').value=j.openai_stt_model||'gpt-transcribe';
-    $('aiModOpenai').value=j.openai_model||'gpt-4o-mini';
-    $('aiModGemini').value=j.gemini_model||'gemini-2.5-flash';
-    $('aiModClaude').value=j.claude_model||'claude-sonnet-4-5';
+    $('aiModOpenai').value=j.openai_model||'gpt-5.6-luna';
+    $('aiModGemini').value=j.gemini_model||'gemini-helium';
+    $('aiModClaude').value=j.claude_model||'claude-sonnet-5-6';
   }catch(e){}
 }
 async function saveAi(extra){
@@ -406,11 +435,11 @@ class FileHandler : public AsyncWebHandler {
     std::string m_ostt = app->pref_get("ai_openai_stt_model");
     if (m_ostt.empty()) m_ostt = "gpt-transcribe";
     std::string m_o = app->pref_get("ai_openai_model");
-    if (m_o.empty()) m_o = "gpt-4o-mini";
+    if (m_o.empty()) m_o = "gpt-5.6-luna";
     std::string m_g = app->pref_get("ai_gemini_model");
-    if (m_g.empty()) m_g = "gemini-2.5-flash";
+    if (m_g.empty()) m_g = "gemini-helium";
     std::string m_c = app->pref_get("ai_claude_model");
-    if (m_c.empty()) m_c = "claude-sonnet-4-5";
+    if (m_c.empty()) m_c = "claude-sonnet-5-6";
     JsonDocument out;
     out["ok"] = true;
     out["provider"] = prov;

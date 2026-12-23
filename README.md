@@ -48,8 +48,12 @@ clock, UI, and voice-note features.
 
 ## Install & Update from the Browser
 
-### First install (USB-C)
+### First install or update (USB-C)
 Open **[bparish0619-cyber.github.io/inkotope](https://bparish0619-cyber.github.io/inkotope/)** in Chrome or Edge, connect the Sticky via USB-C, and click *Install*. The page always serves the latest build from `main`.
+
+**Should you check "Erase device"?**
+- **Updating Inkotope:** Leave **Erase device** **unchecked** — preserves your Wi-Fi networks, notes, to-dos, time zone, 12h/24h preference, Home Assistant settings, and saved AI API keys.
+- **First install, switching from other firmware, or troubleshooting:** Check **Erase device** to start from clean NVS/flash.
 
 ### Wireless update over Bluetooth (BLE OTA)
 1. On the Sticky, open **Settings → Wireless** and tap **Start BLE OTA** (it advertises as `Inkotope-OTA`).
@@ -59,6 +63,16 @@ Open **[bparish0619-cyber.github.io/inkotope](https://bparish0619-cyber.github.i
 
 ### Wireless update over Wi-Fi
 Open `http://inkotope.local/` (or `http://<device-ip>/`) and upload `inkotope.ota.bin`.
+
+## Battery Life Tips
+
+Inkotope runs continuously with Wi-Fi connected by default (for instant clock sync, Home Assistant, and `/files`), and `power_save_mode: none` + `20 dBm` TX power prioritize signal reliability. Additional levers to extend battery life:
+
+- **Enable Wi-Fi Power Save** (*Settings → Wireless* or the *Wi-Fi* app): switches to `WIFI_PS_MIN_MODEM` when idle while `/files` uploads/downloads and Voice AI requests still auto-boost to `WIFI_PS_NONE`.
+- **Keep Bluetooth off** when not using a BLE keyboard or BLE OTA (off by default).
+- **Disable Spotify Cover on Clock** (*Settings → Clock*) when not actively watching media — avoids polling every 15 s on the clock screen.
+- **Use Night Mode `Sleep`** (*Settings → Clock*) — reduces unnecessary screen refreshes overnight.
+- **Future deep-sleep / low-power options:** lowering idle CPU from 240 MHz to 160 MHz (keeping the 240 MHz boost only inside Lua apps), auto-disabling Wi-Fi during Night Mode, and true RTC-alarm deep sleep between clock ticks can dramatically increase battery life on desk/wall setups at the trade-off of delaying Home Assistant / `/files` reachability.
 
 ## Build and flash
 
@@ -82,15 +96,25 @@ The GitHub workflow in `.github/workflows/build.yml` compiles the firmware, publ
 
 All API keys and model overrides are stored **strictly on-device in NVS flash** (never in firmware or git). The browser API returns only masked `saved` / `missing` status flags.
 
-**Easiest setup:** Open `http://inkotope.local/files` and scroll to **Voice Notes AI Settings** (you can also enter keys on-device via **Notes → Voice → AI Setup**).
+**Easiest setup:** Open `http://inkotope.local/files` and scroll to **Voice Notes AI Settings** (you can also enter keys on-device via **Notes → Voice → AI Setup**). The web UI includes dropdown suggestions for current models while still allowing any custom model ID.
 
-| Provider | How it works | Default models (configurable in `/files`) |
-|---|---|---|
-| **OpenAI** | Transcribes audio via `/v1/audio/transcriptions`, then summarizes via `/v1/chat/completions` | STT: `gpt-transcribe`, Summary: `gpt-4o-mini` |
-| **Gemini** | Single multimodal audio request to `:generateContent` returning title, summary, action items, and transcript | `gemini-2.5-flash` |
-| **Claude** | Anthropic's Messages API does **not** accept raw audio/WAV directly. Claude mode transcribes first using your saved **OpenAI** (preferred if both are set) or **Gemini** key, then summarizes via `/v1/messages`. | `claude-sonnet-4-5` |
+| Provider | How it works | Default models (as of Dec 2026) | Other suggested models |
+|---|---|---|---|
+| **OpenAI** | Transcribes audio via `/v1/audio/transcriptions`, then summarizes via `/v1/chat/completions` (`max_completion_tokens`) | STT: `gpt-transcribe`, Summary: `gpt-5.6-luna` | STT: `gpt-live-transcribe`, `gpt-4o-transcribe`, `whisper-1`<br>Summary: `gpt-5.6-terra`, `gpt-5.6-sol`, `gpt-5.4-mini`, `gpt-5-mini`, `gpt-4o-mini` |
+| **Gemini** | Single multimodal audio request to `:generateContent` (skips thinking parts) returning title, summary, action items, and transcript | `gemini-helium` | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.5-transcribe` |
+| **Claude** | Anthropic's Messages API does **not** accept raw audio/WAV directly. Claude mode transcribes first using your saved **OpenAI** (preferred if both are set) or **Gemini** key, then summarizes via `/v1/messages` (extracts `text` blocks cleanly alongside adaptive thinking). | `claude-sonnet-5-6` | `claude-opus-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-sonnet-4-5` |
 
 Audio capture runs in PSRAM (16 kHz, 16-bit mono PCM WAV) and HTTPS uploads run on a dedicated background task so the Lua runtime heap stays light.
+
+## Recent Changes
+
+- **AI model refresh & API compatibility** — updated default models to `gemini-helium`, `gpt-5.6-luna` (with `gpt-transcribe` STT), and `claude-sonnet-5-6`; added model dropdown datalists on `/files`; switched OpenAI summaries to `max_completion_tokens: 1024`; updated Gemini and Claude parsers to skip thinking blocks cleanly and raised Claude `max_tokens` to `1536`.
+- **Flashing & battery docs** — added clear **Erase device vs. keep data** guidance to both the web installer (`docs/index.html`) and this README, plus a **Battery Life Tips** section.
+- **Wireless, BLE OTA, Settings & Voice Notes (`ec69b3d`)** — set Wi-Fi default to `power_save_mode: none` / `20 dBm` with **Max Power / Power Save** toggle, RSSI quality display, and transfer boost; added Bluedroid BLE OTA (`Inkotope-OTA`) + `docs/ble-ota.html`; redesigned Settings into a uniform 3-tab (`General` | `Clock` | `Wireless`) × 5-row layout; added PDM Voice Notes with OpenAI/Gemini/Claude transcription & summary.
+- **Clock & timezone (`2d165b6`)** — fixed SNTP timezone handling with runtime selector (`PT/MT/CT/ET/AZ/AK/HI/UTC/CET`) and persistent 12-hour / 24-hour clock format.
+- **English conversion & auto-rotation (`c3862db`)** — converted codebase and UI to English only and improved accelerometer smoothing/hysteresis auto-rotation.
+
+> **Maintainer note:** Update `README.md` (including **Recent Changes**) with every update pushed to GitHub.
 
 ## Home Assistant dashboard
 

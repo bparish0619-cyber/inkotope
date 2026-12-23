@@ -453,7 +453,7 @@ static bool openai_summarize_(const std::string &key, const std::string &model, 
       transcript;
   std::string body = "{\"model\":\"" + json_escape_(model) +
                      "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape_(prompt) +
-                     "\"}],\"max_tokens\":400}";
+                     "\"}],\"max_completion_tokens\":1024}";
   esp_http_client_handle_t c = open_https_("https://api.openai.com/v1/chat/completions", 45000);
   if (c == nullptr) {
     err = "HTTP init failed";
@@ -536,7 +536,16 @@ static bool gemini_audio_call_(const std::string &key, const std::string &model,
     return false;
   }
   JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(resp.data()), resp.size());
-  out_text = doc["candidates"][0]["content"]["parts"][0]["text"] | "";
+  out_text.clear();
+  JsonArray parts = doc["candidates"][0]["content"]["parts"].as<JsonArray>();
+  for (JsonObject part : parts) {
+    if (part["thought"].as<bool>()) continue;
+    const char *txt = part["text"] | "";
+    if (txt && *txt) {
+      if (!out_text.empty()) out_text += "\n";
+      out_text += txt;
+    }
+  }
   out_text = trim_(out_text);
   if (out_text.empty()) {
     err = "Gemini returned empty text";
@@ -556,7 +565,7 @@ static bool claude_summarize_(const std::string &key, const std::string &model, 
       "Transcript:\n" +
       transcript;
   std::string body = "{\"model\":\"" + json_escape_(model) +
-                     "\",\"max_tokens\":450,\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape_(prompt) +
+                     "\",\"max_tokens\":1536,\"messages\":[{\"role\":\"user\",\"content\":\"" + json_escape_(prompt) +
                      "\"}]}";
   esp_http_client_handle_t c = open_https_("https://api.anthropic.com/v1/messages", 45000);
   if (c == nullptr) {
@@ -588,7 +597,19 @@ static bool claude_summarize_(const std::string &key, const std::string &model, 
     return false;
   }
   JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(resp.data()), resp.size());
-  out_text = doc["content"][0]["text"] | "";
+  out_text.clear();
+  JsonArray blocks = doc["content"].as<JsonArray>();
+  for (JsonObject blk : blocks) {
+    const char *tp = blk["type"] | "";
+    if (tp && strcmp(tp, "text") == 0) {
+      const char *txt = blk["text"] | "";
+      if (txt && *txt) {
+        if (!out_text.empty()) out_text += "\n";
+        out_text += txt;
+      }
+    }
+  }
+  out_text = trim_(out_text);
   return !out_text.empty();
 }
 
@@ -620,11 +641,11 @@ static void ai_task_(void * /*arg*/) {
   std::string m_ostt = app->pref_get("ai_openai_stt_model");
   if (m_ostt.empty()) m_ostt = "gpt-transcribe";
   std::string m_o = app->pref_get("ai_openai_model");
-  if (m_o.empty()) m_o = "gpt-4o-mini";
+  if (m_o.empty()) m_o = "gpt-5.6-luna";
   std::string m_g = app->pref_get("ai_gemini_model");
-  if (m_g.empty()) m_g = "gemini-2.5-flash";
+  if (m_g.empty()) m_g = "gemini-helium";
   std::string m_c = app->pref_get("ai_claude_model");
-  if (m_c.empty()) m_c = "claude-sonnet-4-5";
+  if (m_c.empty()) m_c = "claude-sonnet-5-6";
 
 #ifdef USE_WIFI
   bool restore_ps = wifi_power_save();
