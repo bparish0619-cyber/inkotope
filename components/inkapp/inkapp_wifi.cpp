@@ -43,7 +43,7 @@ static std::vector<Network> g_networks;        // custom networks (excluding the
 static std::string g_portal_ssid, g_portal_pw;
 static std::vector<SeenNetwork> g_seen;        // last scan result
 static bool g_scanning = false;                // custom scan in progress
-static bool g_power_save = false;              // default false = WIFI_PS_NONE (best signal/latency)
+static bool g_power_save = true;               // default true = WIFI_PS_MIN_MODEM (lower idle draw; transfers auto-boost to NONE)
 static uint32_t g_scan_since = 0;
 static uint32_t g_scan_done_at = 0;            // millis() of the last finished scan (0 = never)
 static const int MAX_NETWORKS = 8;

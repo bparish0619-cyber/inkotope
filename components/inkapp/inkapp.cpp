@@ -20,6 +20,7 @@
 #include <esp_http_client.h>
 #include <nvs.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #if __has_include(<esp_crt_bundle.h>)
 #include <esp_crt_bundle.h>
@@ -1240,21 +1241,45 @@ bool InkApp::start(const std::string &id) {
 }
 
 static uint32_t g_cpu_prev = 0;  // NOLINT
-static void cpu_boost_(bool on) {
-#if defined(USE_ARDUINO) && defined(USE_ESP32)
-  if (on) {
-    if (g_cpu_prev == 0)
-      g_cpu_prev = getCpuFrequencyMhz();
-    if (getCpuFrequencyMhz() < 240) {
-      setCpuFrequencyMhz(240);
-      ESP_LOGI(TAG, "CPU clock 240 MHz for app");
-    }
-  } else if (g_cpu_prev != 0) {
-    setCpuFrequencyMhz(g_cpu_prev);
-    ESP_LOGI(TAG, "CPU clock back to %u MHz", (unsigned) g_cpu_prev);
-    g_cpu_prev = 0;
-  }
+static int g_cpu_boost_refs = 0;  // NOLINT
+#ifdef USE_ESP32
+static SemaphoreHandle_t g_cpu_mtx = nullptr;  // NOLINT
 #endif
+void inkapp_cpu_boost(bool on) {
+#if defined(USE_ARDUINO) && defined(USE_ESP32)
+  if (g_cpu_mtx == nullptr)
+    g_cpu_mtx = xSemaphoreCreateMutex();
+  if (g_cpu_mtx != nullptr)
+    xSemaphoreTake(g_cpu_mtx, portMAX_DELAY);
+  if (on) {
+    if (g_cpu_boost_refs++ == 0) {
+      g_cpu_prev = getCpuFrequencyMhz();
+      if (g_cpu_prev < 240) {
+        setCpuFrequencyMhz(240);
+        ESP_LOGI(TAG, "CPU clock boosted to 240 MHz");
+      }
+    }
+  } else if (g_cpu_boost_refs > 0) {
+    if (--g_cpu_boost_refs == 0 && g_cpu_prev != 0) {
+      if (getCpuFrequencyMhz() != g_cpu_prev) {
+        setCpuFrequencyMhz(g_cpu_prev);
+        ESP_LOGI(TAG, "CPU clock back to %u MHz", (unsigned) g_cpu_prev);
+      }
+      g_cpu_prev = 0;
+    }
+  }
+  if (g_cpu_mtx != nullptr)
+    xSemaphoreGive(g_cpu_mtx);
+#else
+  (void) on;
+#endif
+}
+static bool g_app_boosted = false;  // NOLINT
+static inline void cpu_boost_(bool on) {
+  if (on == g_app_boosted)
+    return;
+  g_app_boosted = on;
+  inkapp_cpu_boost(on);
 }
 
 void InkApp::begin_() {

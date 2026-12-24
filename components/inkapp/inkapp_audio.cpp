@@ -212,17 +212,17 @@ static void rec_task_(void * /*arg*/) {
     memcpy(g_wav + WAV_HDR_SIZE + pcm_written, chunk, take);
     pcm_written += take;
 
-    // Quick RMS level (0..100) for UI bar
+    // Quick RMS level (0..100) for UI bar using integer sum-of-squares (ESP32-S3 FPU is single-precision only)
     const int16_t *s = reinterpret_cast<const int16_t *>(chunk);
     size_t ns = take / 2;
     if (ns > 0) {
-      double acc = 0.0;
+      uint64_t acc = 0;
       for (size_t i = 0; i < ns; i++) {
-        double v = s[i] / 32768.0;
-        acc += v * v;
+        int32_t v = s[i];
+        acc += (uint64_t) (v * v);
       }
-      double rms = sqrt(acc / ns);
-      int lv = (int) std::min(100.0, rms * 380.0);
+      float rms = sqrtf((float) acc / (float) ns) * (380.0f / 32768.0f);
+      int lv = (int) std::min(100.0f, rms);
       g_level.store(lv);
     }
     g_rec_ms.store((uint32_t) ((uint64_t) pcm_written * 1000 / (SAMPLE_RATE * 2)));
@@ -652,6 +652,7 @@ static void ai_task_(void * /*arg*/) {
   if (restore_ps)
     esp_wifi_set_ps(WIFI_PS_NONE);
 #endif
+  inkapp_cpu_boost(true);
 
   std::string err, title, summary, actions, transcript, raw_out, used;
   bool ok = false;
@@ -717,6 +718,7 @@ static void ai_task_(void * /*arg*/) {
     }
   }
 
+  inkapp_cpu_boost(false);
 #ifdef USE_WIFI
   if (restore_ps && wifi_power_save())
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);

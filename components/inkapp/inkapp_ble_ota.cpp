@@ -9,6 +9,7 @@
 //     using OTA_WITH_SEQUENTIAL_WRITES and yields between 4 KB flash writes.
 //   - ble_ota_loop() (main loop) sends throttled GATT status notifications and handles reboot.
 #include "inkapp_ble_ota.h"
+#include "inkapp.h"
 
 #include <atomic>
 #include <cstring>
@@ -68,9 +69,15 @@ static bool g_cmd_abort = false;
 static uint32_t g_pending_total = 0;
 static uint32_t g_pending_crc = 0;
 
-static void ensure_mtx_() {
+static void wake_ota_task_() {
+  if (g_ota_task != nullptr)
+    xTaskNotifyGive(g_ota_task);
+}
+
+static bool ensure_mtx_() {
   if (g_mtx == nullptr)
     g_mtx = xSemaphoreCreateMutex();
+  return g_mtx != nullptr;
 }
 
 static void set_err_(const std::string &msg) {
@@ -169,10 +176,16 @@ static void ring_clear_() {
 }
 
 static uint32_t crc32_step_(uint32_t crc, const uint8_t *data, size_t len) {
+  static const uint32_t LUT[16] = {
+      0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
+      0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+      0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
+      0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
+  };
   for (size_t i = 0; i < len; i++) {
     crc ^= data[i];
-    for (int b = 0; b < 8; b++)
-      crc = (crc & 1) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    crc = (crc >> 4) ^ LUT[crc & 0x0Fu];
+    crc = (crc >> 4) ^ LUT[crc & 0x0Fu];
   }
   return crc;
 }
@@ -316,11 +329,19 @@ static void ota_writer_task_(void * /*arg*/) {
   esp_ota_handle_t ota_handle = 0;
   const esp_partition_t *ota_part = nullptr;
   bool ota_open = false;
+  bool ota_boosted = false;
   uint32_t crc = 0xFFFFFFFFu;
   uint32_t expected_crc = 0;
   uint32_t total = 0;
   uint32_t written = 0;
   uint8_t *chunk = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_8BIT));
+
+  auto set_ota_boost = [&](bool on) {
+    if (on == ota_boosted)
+      return;
+    ota_boosted = on;
+    inkapp_cpu_boost(on);
+  };
 
   auto abort_session = [&]() {
     if (ota_open) {
@@ -328,6 +349,7 @@ static void ota_writer_task_(void * /*arg*/) {
       ota_open = false;
       ota_handle = 0;
     }
+    set_ota_boost(false);
     ring_clear_();
     g_accept_data.store(false);
     crc = 0xFFFFFFFFu;
@@ -368,7 +390,6 @@ static void ota_writer_task_(void * /*arg*/) {
         g_state.store(g_connected.load() ? 2 : 1);
       else if (!g_active.load())
         g_state.store(0);
-      vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
 
@@ -387,6 +408,7 @@ static void ota_writer_task_(void * /*arg*/) {
         ESP_LOGE(TAG, "OTA reject: size=%u", (unsigned) new_total);
         continue;
       }
+      set_ota_boost(true);
       // Sequential writes avoid blocking the CPU for 10+ seconds erasing 3.2 MB upfront
 #ifdef OTA_WITH_SEQUENTIAL_WRITES
       esp_err_t e = esp_ota_begin(ota_part, OTA_WITH_SEQUENTIAL_WRITES, &ota_handle);
@@ -394,6 +416,7 @@ static void ota_writer_task_(void * /*arg*/) {
       esp_err_t e = esp_ota_begin(ota_part, OTA_SIZE_UNKNOWN, &ota_handle);
 #endif
       if (e != ESP_OK) {
+        set_ota_boost(false);
         set_err_(esp_err_to_name(e));
         g_state.store(6);
         ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(e));
@@ -457,6 +480,7 @@ static void ota_writer_task_(void * /*arg*/) {
       }
       g_accept_data.store(false);
       if (!ota_open) {
+        set_ota_boost(false);
         set_err_("No active OTA");
         g_state.store(6);
         continue;
@@ -493,17 +517,21 @@ static void ota_writer_task_(void * /*arg*/) {
         g_state.store(6);
         continue;
       }
+      set_ota_boost(false);
       g_pct.store(100);
       g_state.store(5);
       g_reboot_at.store(millis() + 2200);
       ESP_LOGI(TAG, "OTA success (%u bytes), rebooting shortly", (unsigned) written);
     }
 
-    // Idle wait
+    // Idle wait: sleep completely until notified (zero idle wakeups)
     if (!g_active.load() && !ota_open) {
+      set_ota_boost(false);
       free_ring_();
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    } else {
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
     }
-    vTaskDelay(pdMS_TO_TICKS(15));
   }
 }
 
@@ -534,12 +562,14 @@ static void handle_ctrl_(const uint8_t *val, uint16_t len) {
     g_written_bytes.store(0);
     g_rx_bytes.store(0);
     g_pct.store(0);
+    wake_ota_task_();
   } else if (cmd == 0x02) {
     // FINISH
     g_accept_data.store(false);
     xSemaphoreTake(g_mtx, portMAX_DELAY);
     g_cmd_finish = true;
     xSemaphoreGive(g_mtx);
+    wake_ota_task_();
   } else if (cmd == 0x03) {
     // ABORT
     g_accept_data.store(false);
@@ -547,6 +577,7 @@ static void handle_ctrl_(const uint8_t *val, uint16_t len) {
     g_cmd_abort = true;
     xSemaphoreGive(g_mtx);
     set_err_("");
+    wake_ota_task_();
   }
 }
 
@@ -563,6 +594,7 @@ static void handle_data_(const uint8_t *val, uint16_t len) {
     xSemaphoreTake(g_mtx, portMAX_DELAY);
     g_cmd_abort = true;
     xSemaphoreGive(g_mtx);
+    wake_ota_task_();
     return;
   }
   if (!ring_push_(val, len)) {
@@ -573,9 +605,11 @@ static void handle_data_(const uint8_t *val, uint16_t len) {
     xSemaphoreTake(g_mtx, portMAX_DELAY);
     g_cmd_abort = true;
     xSemaphoreGive(g_mtx);
+    wake_ota_task_();
     return;
   }
   g_rx_bytes.store(rx + len);
+  wake_ota_task_();
 }
 
 static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param) {
@@ -625,6 +659,7 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
       xSemaphoreTake(g_mtx, portMAX_DELAY);
       g_cmd_abort = true;
       xSemaphoreGive(g_mtx);
+      wake_ota_task_();
       if (g_state.load() != 5) {
         set_err_("Disconnected");
         if (g_active.load()) {
@@ -709,6 +744,7 @@ bool ble_ota_start() {
   } else if (g_table_ready.load()) {
     start_adv_();
   }
+  wake_ota_task_();
   ESP_LOGI(TAG, "BLE OTA advertising as Inkotope-OTA");
   return true;
 #else
@@ -727,6 +763,7 @@ void ble_ota_stop() {
   xSemaphoreTake(g_mtx, portMAX_DELAY);
   g_cmd_abort = true;
   xSemaphoreGive(g_mtx);
+  wake_ota_task_();
   set_err_("");
   esp_ble_gap_stop_advertising();
   if (g_connected.load() && g_gatts_if != ESP_GATT_IF_NONE)

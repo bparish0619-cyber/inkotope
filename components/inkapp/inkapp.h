@@ -294,6 +294,7 @@ class InkApp : public Component {
 };
 
 InkApp *inkapp_current();
+void inkapp_cpu_boost(bool on);
 
 }  // namespace inkapp
 }  // namespace esphome

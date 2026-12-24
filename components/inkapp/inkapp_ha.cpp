@@ -4,6 +4,7 @@
 #include "inkapp.h"
 #include "inkapp_ha.h"
 
+#include <atomic>
 #include <deque>
 #include <mutex>
 
@@ -43,7 +44,7 @@ static bool g_cfg_loaded = false;
 static std::mutex g_mx;
 static std::deque<HaJob> g_jobs;
 static PsString g_result;
-static bool g_result_ready = false;
+static std::atomic<bool> g_result_ready{false};
 static int g_status_code = 0;
 static std::string g_error;
 static bool g_remote = false;
@@ -117,7 +118,7 @@ static std::string template_() {
 #ifdef USE_ESP32
 static void worker_(void *) {
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     for (;;) {
       HaJob j;
       std::string url, token;
@@ -147,7 +148,7 @@ static void worker_(void *) {
         g_error = err;
         if (j.kind == 0) {
           g_result = std::move(resp);
-          g_result_ready = true;
+          g_result_ready.store(true, std::memory_order_release);
         } else if (status < 200 || status >= 300) {
           ESP_LOGW(TAG, "Action %s: HTTP %d %s", j.path.c_str(), status, err.c_str());
         }
@@ -217,8 +218,12 @@ void ha_link(const std::string &entity, const std::string &attr, std::function<v
 }
 
 void ha_loop() {
-  load_cfg_();
+  static uint32_t last_check = 0;  // NOLINT
   const uint32_t now = millis();
+  if (!g_result_ready.load(std::memory_order_acquire) && (uint32_t) (now - last_check) < 500)
+    return;
+  last_check = now;
+  load_cfg_();
   bool api_ok = false, wifi_ok = false;
 #ifdef USE_API
   api_ok = api::global_api_server != nullptr && api::global_api_server->is_connected();
@@ -249,15 +254,17 @@ void ha_loop() {
     g_next_poll = now + 60000;
     poll_();
   }
+  if (!g_result_ready.load(std::memory_order_acquire))
+    return;
   PsString r;
   bool ready = false;
   int st = 0;
   std::string err;
   {
     std::lock_guard<std::mutex> lk(g_mx);
-    if (g_result_ready) {
+    if (g_result_ready.load(std::memory_order_relaxed)) {
       r = std::move(g_result);
-      g_result_ready = false;
+      g_result_ready.store(false, std::memory_order_relaxed);
       ready = true;
       st = g_status_code;
       err = g_error;
