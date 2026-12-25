@@ -682,12 +682,14 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
         p.latency = 0;
         p.timeout = 1000;  // 10 s
         esp_ble_gap_update_conn_params(&p);
-        // Request BLE 2M PHY (doubles raw air rate vs 1M PHY on modern phones and MacBooks)
+#ifdef CONFIG_BT_BLE_50_FEATURES_SUPPORTED
+        // Request BLE 2M PHY when BLE 5.0 is enabled in sdkconfig (doubles raw air rate vs 1M PHY)
         esp_ble_gap_set_preferred_phy(param->connect.remote_bda,
                                       0,  // honor both TX and RX 2M PHY masks below
                                       ESP_BLE_GAP_PHY_2M_PREF_MASK,
                                       ESP_BLE_GAP_PHY_2M_PREF_MASK,
                                       ESP_BLE_GAP_PHY_OPTIONS_NO_PREF);
+#endif
       }
       break;
     case ESP_GATTS_DISCONNECT_EVT:

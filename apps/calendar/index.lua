@@ -407,7 +407,7 @@ local function refresh_all(ctx)
     if ctx then ctx:invalidate() end
     return
   end
-  if C.wifi and C.wifi.connected and not C.wifi:connected() then
+  if C.device and C.device.radios and not C.device.radios().wifi_connected then
     status_msg = "Wi-Fi not connected. Check Settings -> Wireless."
     if ctx then ctx:invalidate() end
     return
@@ -611,6 +611,7 @@ local function draw_agenda(g, W, H)
 end
 
 function on_draw(ctx, g)
+  C = ctx
   zones = {}
   local W, H = ctx.screen.width, ctx.screen.height
   if view == "setup" then
@@ -645,7 +646,7 @@ function on_input(ctx, ev)
   return false
 end
 
-function on_start(ctx)
+function on_load(ctx)
   C = ctx
   load_cache()
   local has_any = (get_url("google") ~= "" or get_url("icloud") ~= "")
@@ -653,10 +654,9 @@ function on_start(ctx)
   if has_any and #events == 0 then
     refresh_all(ctx)
   end
-  ctx:invalidate()
 end
 
-function on_stop()
+function on_leave()
   loading = false
   load_queue = {}
 end
