@@ -917,24 +917,41 @@ function on_draw(ctx, g)
 end
 
 function on_input(ctx, ev)
-  if ev.type == "tap" then
-    for _, z in ipairs(zones) do
-      if ev.x >= z.x and ev.x < z.x + z.w and ev.y >= z.y and ev.y < z.y + z.h then
-        z.fn(ctx)
-        ctx:invalidate()
+  C = ctx
+  if ev.type == "key" then
+    if ev.phase == "up" then
+      if ev.key == "back" or ev.key == "esc" then
+        if view == "setup" or view == "filter" then
+          view = "agenda"
+          ctx:invalidate()
+          return true
+        end
+        return false
+      elseif ev.key == "up" or ev.key == "left" then
+        if view == "agenda" and page > 1 then page = page - 1; ctx:invalidate(); return true end
+        if view == "setup" and setup_page > 1 then setup_page = setup_page - 1; ctx:invalidate(); return true end
+        if view == "filter" and filter_page > 1 then filter_page = filter_page - 1; ctx:invalidate(); return true end
+      elseif ev.key == "down" or ev.key == "right" then
+        if view == "agenda" then page = page + 1; ctx:invalidate(); return true end
+        if view == "setup" then setup_page = setup_page + 1; ctx:invalidate(); return true end
+        if view == "filter" then filter_page = filter_page + 1; ctx:invalidate(); return true end
+      elseif ev.key == "ok" and view == "agenda" then
+        refresh_all(ctx)
         return true
       end
     end
-  elseif ev.type == "key" and ev.phase == "down" then
-    if ev.key == "back" or ev.key == "esc" then
-      if view == "setup" or view == "filter" then view = "agenda"; ctx:invalidate(); return true end
-      return false
-    elseif ev.key == "up" or ev.key == "left" then
-      if page > 1 then page = page - 1; ctx:invalidate(); return true end
-    elseif ev.key == "down" or ev.key == "right" then
-      page = page + 1; ctx:invalidate(); return true
-    elseif ev.key == "ok" then
-      refresh_all(ctx)
+    return false
+  end
+  if ev.type ~= "pointer" or ev.phase ~= "up" then return false end
+  if view == "agenda" then
+    if ev.gesture == "swipe_left" then page = page + 1; ctx:invalidate(); return true end
+    if ev.gesture == "swipe_right" and page > 1 then page = page - 1; ctx:invalidate(); return true end
+  end
+  for i = #zones, 1, -1 do
+    local z = zones[i]
+    if ev.x >= z.x and ev.x < z.x + z.w and ev.y >= z.y and ev.y < z.y + z.h then
+      z.fn(ctx)
+      ctx:invalidate()
       return true
     end
   end
