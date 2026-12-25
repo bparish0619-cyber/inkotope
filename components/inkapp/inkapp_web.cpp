@@ -393,9 +393,9 @@ a{color:#111;font-weight:700}
 <main>
 <div class="card">
   <h2><span>Add a Calendar</span><small id="cnt" style="font-size:13px;color:#555;font-weight:600">0 / 10</small></h2>
-  <p class="m">Add up to <b>10 calendars</b> — mix Google, iPhone/iCloud, or any standard <code>.ics</code> feed. Provider is auto-detected and <code>webcal://</code> converts to <code>https://</code> automatically.</p>
+  <p class="m">Add up to <b>10 calendars</b> — mix Google, iPhone/iCloud, or any <b>subscribed</b> <code>webcal://</code> / <code>webcals://</code> / <code>.ics</code> feed. Provider is auto-detected and <code>webcal(s)://</code> converts to <code>https://</code> automatically.</p>
   <input type="text" id="cname" maxlength="24" placeholder="Name (optional, e.g. Personal, Work, Family)" autocomplete="off">
-  <input type="text" id="curl" placeholder="Paste Google, iCloud, or .ics URL here..." autocomplete="off" autocapitalize="none" spellcheck="false">
+  <input type="text" id="curl" placeholder="Paste Google, iCloud, webcal:// or .ics URL..." autocomplete="off" autocapitalize="none" spellcheck="false">
   <button class="p" onclick="addCal()">+ Add Calendar</button>
   <div id="msg"></div>
 </div>
@@ -406,27 +406,27 @@ a{color:#111;font-weight:700}
 </div>
 <div class="card">
   <h2>Where to Copy Your Link</h2>
-  <details open><summary>Google Calendar (repeat for each calendar)</summary>
+  <details open><summary>iPhone / iPad (iCloud &amp; Subscribed Calendars)</summary>
+    <ol>
+      <li><b>Your own iCloud calendar:</b> Open Apple <b>Calendar</b> &rarr; <b>Calendars</b> &rarr; tap <b>(i)</b> &rarr; turn on <b>Public Calendar</b> &rarr; <b>Share Link&hellip; &rarr; Copy</b>.</li>
+      <li><b>Subscribed calendar on iOS:</b> Tap <b>Calendars</b> &rarr; tap <b>(i)</b> beside it &rarr; copy the <b>Subscription URL</b> (<code>webcal://</code> or <code>webcals://</code>).</li>
+      <li><b>On a Mac:</b> Right-click the calendar in Calendar.app &rarr; <b>Get Info</b> &rarr; copy the URL.</li>
+      <li><i>Note:</i> Some read-only work/school/Exchange subscriptions hide their URL on iOS — copy the original feed link from the provider's website instead.</li>
+    </ol>
+  </details>
+  <details><summary>Google Calendar (own &amp; subscribed calendars)</summary>
     <ol>
       <li>Open <a href="https://calendar.google.com" target="_blank">calendar.google.com</a> (use desktop view on mobile).</li>
-      <li>Tap the <b>gear icon &rarr; Settings</b>, then pick a calendar under <i>Settings for my calendars</i>.</li>
+      <li>Tap the <b>gear icon &rarr; Settings</b>, then pick a calendar under <i>Settings for my calendars</i> (or <i>Other calendars</i> for subscriptions).</li>
       <li>Scroll down to <b>Integrate calendar</b>.</li>
-      <li>Copy <b>Secret address in iCal format</b> (ends in <code>basic.ics</code>).</li>
-      <li>Enter a short label (e.g. <i>Work</i>), paste the URL above, and tap <b>+ Add Calendar</b>.</li>
+      <li>Copy <b>Secret address in iCal format</b> (or <b>Public address in iCal format</b> for subscribed calendars).</li>
+      <li>Paste above with a short label and tap <b>+ Add Calendar</b>.</li>
     </ol>
   </details>
-  <details><summary>iPhone / iPad (iCloud Calendar)</summary>
+  <details><summary>Other Subscriptions (Outlook, School, Sports, Nextcloud)</summary>
     <ol>
-      <li>Open the Apple <b>Calendar</b> app on your iPhone or iPad.</li>
-      <li>Tap <b>Calendars</b> at the bottom, then tap <b>(i)</b> beside a calendar.</li>
-      <li>Turn on <b>Public Calendar</b>, then tap <b>Share Link&hellip; &rarr; Copy</b>.</li>
-      <li>Enter a short label (e.g. <i>Family</i>), paste the <code>webcal://</code> or <code>https://</code> link above, and tap <b>+ Add Calendar</b>.</li>
-    </ol>
-  </details>
-  <details><summary>Other .ics Feeds (Outlook, Nextcloud, Sports, Holidays)</summary>
-    <ol>
-      <li>Copy any public or secret <code>.ics</code> URL from your calendar service.</li>
-      <li>Paste it above with a label and tap <b>+ Add Calendar</b>.</li>
+      <li><b>Outlook / Microsoft 365:</b> Settings &rarr; Calendar &rarr; Shared calendars &rarr; <b>Publish a calendar</b> &rarr; copy the <b>ICS</b> link.</li>
+      <li><b>Sports, school, holidays, Airbnb, Nextcloud, Radicale:</b> Copy the <code>webcal://</code>, <code>webcals://</code>, or <code>.ics</code> subscription link and paste it above.</li>
     </ol>
   </details>
 </div>
@@ -444,7 +444,7 @@ function render(j){
     const info=document.createElement('div');info.className='info';
     const badge=document.createElement('span');
     badge.className='tag '+(c.src==='google'?'g':(c.src==='icloud'?'i':'c'));
-    badge.textContent=c.src==='google'?'Google':(c.src==='icloud'?'iOS':'ICS');
+    badge.textContent=c.src==='google'?'Google':(c.src==='icloud'?'iOS':'Sub/ICS');
     const nm=document.createElement('b');nm.textContent=c.name;
     if(!c.on)nm.className='off';
     info.append(badge,nm);
@@ -478,8 +478,9 @@ async function addCal(){
   const name=$('cname').value.trim();
   let u=$('curl').value.trim().replace(/^["']|["']$/g,'').replace(/\s+/g,'');
   if(!u){say('Paste a calendar link first.',true);return}
-  if(/^webcal:\/\//i.test(u))u='https://'+u.slice(9);
-  if(!/^https?:\/\//i.test(u)){say('Link must start with https://, http://, or webcal://',true);return}
+  if(/^webcals:\/\//i.test(u))u='https://'+u.slice(10);
+  else if(/^webcal:\/\//i.test(u))u='https://'+u.slice(9);
+  if(!/^https?:\/\//i.test(u)){say('Link must start with https://, http://, webcal://, or webcals://',true);return}
   const ok=await api({action:'add',name:name,url:u},'Calendar added! Open Calendar on Sticky -> Sync.');
   if(ok){$('cname').value='';$('curl').value=''}
 }
@@ -635,7 +636,9 @@ class FileHandler : public AsyncWebHandler {
         if ((unsigned char) c >= 0x20 && c != ' ' && c != '\t' && c != '\r' && c != '\n' && r.size() < 480)
           r += c;
       }
-      if (r.size() >= 9 && ascii_lower(r.substr(0, 9)) == "webcal://")
+      if (r.size() >= 10 && ascii_lower(r.substr(0, 10)) == "webcals://")
+        r = "https://" + r.substr(10);
+      else if (r.size() >= 9 && ascii_lower(r.substr(0, 9)) == "webcal://")
         r = "https://" + r.substr(9);
       return r;
     };

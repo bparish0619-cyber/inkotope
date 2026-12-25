@@ -6,11 +6,12 @@
 local C
 local MAX_CALS = 10
 local zones = {}
-local view = "agenda"      -- agenda | setup
+local view = "agenda"      -- agenda | setup | filter
 local filter = "all"       -- all | google | icloud | ics | slot:<n>
 local setup_tab = "list"   -- list | guide
-local guide_tab = "google" -- google | icloud
+local guide_tab = "google" -- google | icloud | sub
 local setup_page = 1
+local filter_page = 1
 local page = 1
 local events = {}          -- cached upcoming events sorted by key
 local loading = false
@@ -42,7 +43,10 @@ end
 
 local function normalize_url(u)
   u = trim(u):gsub("%s+", "")
-  if u:lower():sub(1, 9) == "webcal://" then
+  local lo = u:lower()
+  if lo:sub(1, 10) == "webcals://" then
+    return "https://" .. u:sub(11)
+  elseif lo:sub(1, 9) == "webcal://" then
     return "https://" .. u:sub(10)
   end
   return u
@@ -53,6 +57,12 @@ local function detect_src(u)
   if lo:find("icloud%.com") or lo:find("apple%.com") then return "icloud" end
   if lo:find("google%.com") or lo:find("googleusercontent%.com") then return "google" end
   return "ics"
+end
+
+local function src_label(src)
+  if src == "google" then return "Google" end
+  if src == "icloud" then return "iOS" end
+  return "Sub / ICS"
 end
 
 local function slot_key(i)
@@ -574,25 +584,95 @@ local function src_badge(g, x, y, sz, src)
   })
 end
 
+local function filter_display_name(cals)
+  if filter == "all" then return "All" end
+  if filter == "google" then return "Google" end
+  if filter == "icloud" then return "iOS" end
+  if filter == "ics" then return "Sub / ICS" end
+  if filter:sub(1, 5) == "slot:" then
+    local target = tonumber(filter:sub(6))
+    for _, c in ipairs(cals) do
+      if c.slot == target then return c.name:sub(1, 10) end
+    end
+  end
+  return "All"
+end
+
+local function draw_filter(g, W, H)
+  local m = 12
+  local cals = list_cals(false)
+  button(g, m, m, 126, 52, "‹ Agenda", function() view = "agenda" end, false, 18)
+  g:text(m + 136, m, W - 2 * m - 136, 52, "Filter Calendars",
+    { font = C.fonts:size(24, { bold = true }), valign = "middle" })
+
+  local opts = {
+    { key = "all", label = "All Calendars" },
+    { key = "google", label = "Google Only" },
+    { key = "icloud", label = "iOS / iCloud Only" },
+    { key = "ics", label = "Subscribed / ICS" },
+  }
+  for _, c in ipairs(cals) do
+    opts[#opts + 1] = { key = "slot:" .. tostring(c.slot), label = c.name .. " (" .. src_label(c.src) .. ")" }
+  end
+
+  local y = m + 64
+  local footer_h = 62
+  local cols = W > 500 and 2 or 1
+  local ggap = 10
+  local bh = W > 500 and 58 or 56
+  local rows_per = math.max(2, (H - y - footer_h - 6) // (bh + ggap))
+  local per = rows_per * cols
+  local pages = math.max(1, (#opts + per - 1) // per)
+  if filter_page > pages then filter_page = pages end
+  if filter_page < 1 then filter_page = 1 end
+
+  local cw = (W - 2 * m - (cols - 1) * ggap) // cols
+  local start_i = (filter_page - 1) * per + 1
+  for k = 0, per - 1 do
+    local o = opts[start_i + k]
+    if not o then break end
+    local col = k % cols
+    local row = k // cols
+    local x = m + col * (cw + ggap)
+    local by = y + row * (bh + ggap)
+    button(g, x, by, cw, bh, o.label, function()
+      filter = o.key
+      page = 1
+      view = "agenda"
+    end, filter == o.key, 18)
+  end
+
+  local fy = H - footer_h
+  if pages > 1 then
+    local bw3 = (W - 2 * m - 16) // 3
+    button(g, m, fy, bw3, 52, "‹ Prev", function() if filter_page > 1 then filter_page = filter_page - 1 end end, false, 17)
+    g:text(m + bw3 + 8, fy, bw3, 52, string.format("Page %d / %d", filter_page, pages),
+      { font = C.fonts:size(17, { bold = true }), align = "center", valign = "middle" })
+    button(g, m + 2 * (bw3 + 8), fy, bw3, 52, "Next ›", function() if filter_page < pages then filter_page = filter_page + 1 end end, false, 17)
+  else
+    button(g, m, fy, W - 2 * m, 52, "Done", function() view = "agenda" end, true, 18)
+  end
+end
+
 local function draw_setup(g, W, H)
   local m = 12
   local cals = list_cals(false)
-  button(g, m, m, 110, 44, "‹ Agenda", function() view = "agenda" end, false, 17)
-  g:text(m + 118, m, W - 2 * m - 118, 44, "Calendar Setup",
-    { font = C.fonts:size(23, { bold = true }), valign = "middle" })
+  button(g, m, m, 126, 52, "‹ Agenda", function() view = "agenda" end, false, 18)
+  g:text(m + 136, m, W - 2 * m - 136, 52, "Calendar Setup",
+    { font = C.fonts:size(24, { bold = true }), valign = "middle" })
 
-  local y = m + 54
-  local tw = (W - 2 * m - 8) // 2
-  button(g, m, y, tw, 42, string.format("Calendars (%d/%d)", #cals, MAX_CALS),
+  local y = m + 62
+  local tw = (W - 2 * m - 10) // 2
+  button(g, m, y, tw, 48, string.format("Calendars (%d/%d)", #cals, MAX_CALS),
     function() setup_tab = "list" end, setup_tab == "list", 17)
-  button(g, m + tw + 8, y, tw, 42, "Setup Guide",
+  button(g, m + tw + 10, y, tw, 48, "Setup Guide",
     function() setup_tab = "guide" end, setup_tab == "guide", 17)
-  y = y + 52
+  y = y + 58
 
   local cal_url = cal_url_hint()
 
   if setup_tab == "list" then
-    local bot_area = 112
+    local bot_area = 126
     local list_h = H - y - bot_area - 8
     g:rect(m, y, W - 2 * m, list_h, { radius = 14, line_width = 2 })
 
@@ -602,12 +682,12 @@ local function draw_setup(g, W, H)
         "Easiest way to add multiple calendars:\n" ..
         "Open  " .. cal_url .. "  on your phone\n" ..
         "(or scan QR: Menu -> Files -> Calendar QR)\n\n" ..
-        "Or tap + Add Calendar below."
+        "Supports Google, iCloud & webcal:// subscriptions."
       g:text(m + 16, y + 16, W - 2 * m - 32, list_h - 32, msg,
         { font = C.fonts:size(W > 500 and 18 or 16), align = "center", valign = "middle", wrap = true })
     else
-      local nav_h = 34
-      local row_h = W > 500 and 48 or 54
+      local nav_h = 44
+      local row_h = W > 500 and 56 or 64
       local per = math.max(1, (list_h - nav_h - 14) // row_h)
       local pages = math.max(1, (#cals + per - 1) // per)
       if setup_page > pages then setup_page = pages end
@@ -618,25 +698,25 @@ local function draw_setup(g, W, H)
         if not c then break end
         local ry = y + 8 + (k - 1) * row_h
         src_badge(g, m + 10, ry + (row_h - 28) // 2, 28, c.src)
-        local del_w = 58
-        local tog_w = 62
-        local nm_w = W - 2 * m - 48 - del_w - tog_w - 22
-        local prov = c.src == "google" and "Google" or (c.src == "icloud" and "iOS" or "ICS")
+        local del_w = 70
+        local tog_w = 74
+        local nm_w = W - 2 * m - 48 - del_w - tog_w - 26
+        local prov = src_label(c.src)
         g:text(m + 46, ry + 4, nm_w, row_h // 2, c.name,
           { font = C.fonts:size(18, { bold = true }), valign = "bottom" })
         g:text(m + 46, ry + row_h // 2, nm_w, row_h // 2 - 4, prov .. (c.on and " · active" or " · paused"),
           { font = C.fonts:size(13), valign = "top" })
-        local tx = W - m - 10 - del_w - 6 - tog_w
+        local tx = W - m - 10 - del_w - 8 - tog_w
         button(g, tx, ry + 6, tog_w, row_h - 14, c.on and "ON" or "OFF", function()
           c.on = not c.on
           write_slot(c.slot, c)
           status_msg = c.name .. (c.on and " enabled." or " paused.")
-        end, c.on, 14)
+        end, c.on, 16)
         button(g, W - m - 10 - del_w, ry + 6, del_w, row_h - 14, "Del", function()
           write_slot(c.slot, nil)
           if filter == "slot:" .. tostring(c.slot) then filter = "all" end
           status_msg = "Removed " .. c.name .. "."
-        end, false, 14)
+        end, false, 16)
         if k < per then
           g:line(m + 10, ry + row_h - 1, W - m - 10, ry + row_h - 1)
         end
@@ -644,58 +724,68 @@ local function draw_setup(g, W, H)
 
       local ny = y + list_h - nav_h - 4
       if pages > 1 then
-        button(g, m + 10, ny, 76, nav_h - 2, "‹ Prev", function() if setup_page > 1 then setup_page = setup_page - 1 end end, false, 14)
-        g:text(m + 90, ny, W - 2 * m - 180, nav_h - 2, string.format("Page %d/%d", setup_page, pages),
-          { font = C.fonts:size(14, { bold = true }), align = "center", valign = "middle" })
-        button(g, W - m - 86, ny, 76, nav_h - 2, "Next ›", function() if setup_page < pages then setup_page = setup_page + 1 end end, false, 14)
+        button(g, m + 10, ny, 92, nav_h - 2, "‹ Prev", function() if setup_page > 1 then setup_page = setup_page - 1 end end, false, 16)
+        g:text(m + 106, ny, W - 2 * m - 212, nav_h - 2, string.format("Page %d/%d", setup_page, pages),
+          { font = C.fonts:size(15, { bold = true }), align = "center", valign = "middle" })
+        button(g, W - m - 102, ny, 92, nav_h - 2, "Next ›", function() if setup_page < pages then setup_page = setup_page + 1 end end, false, 16)
       else
         g:text(m + 12, ny, W - 2 * m - 24, nav_h - 2, "Phone manager: " .. cal_url,
           { font = C.fonts:size(14), align = "center", valign = "middle" })
       end
     end
 
-    local by = H - 104
+    local by = H - 118
     local b2 = (W - 2 * m - 10) // 2
-    button(g, m, by, b2, 44, "+ Add Calendar", function(ctx) add_cal_dialog(ctx) end, true, 17)
-    button(g, m + b2 + 10, by, b2, 44, "Phone Setup Guide", function() setup_tab = "guide" end, false, 16)
-    button(g, m, H - 52, W - 2 * m, 42, "Save & Sync All Enabled", function(ctx)
+    button(g, m, by, b2, 52, "+ Add Calendar", function(ctx) add_cal_dialog(ctx) end, true, 17)
+    button(g, m + b2 + 10, by, b2, 52, "Setup Guide", function() setup_tab = "guide" end, false, 17)
+    button(g, m, H - 58, W - 2 * m, 48, "Save & Sync All Enabled", function(ctx)
       view = "agenda"
       refresh_all(ctx)
-    end, false, 17)
+    end, false, 18)
   else
-    -- Setup Guide tab
-    local gt_w = (W - 2 * m - 8) // 2
-    button(g, m, y, gt_w, 38, "Google Calendar", function() guide_tab = "google" end, guide_tab == "google", 16)
-    button(g, m + gt_w + 8, y, gt_w, 38, "iOS / iCloud", function() guide_tab = "icloud" end, guide_tab == "icloud", 16)
-    y = y + 46
-    local box_h = H - y - 64
+    -- Setup Guide tab (3 roomy tabs: Google | iCloud | Subscribed)
+    local gt_w = (W - 2 * m - 16) // 3
+    button(g, m, y, gt_w, 46, "Google", function() guide_tab = "google" end, guide_tab == "google", 16)
+    button(g, m + gt_w + 8, y, gt_w, 46, "iCloud", function() guide_tab = "icloud" end, guide_tab == "icloud", 16)
+    button(g, m + 2 * (gt_w + 8), y, gt_w, 46, "Subscribed", function() guide_tab = "sub" end, guide_tab == "sub", 15)
+    y = y + 56
+    local box_h = H - y - 68
     g:rect(m, y, W - 2 * m, box_h, { radius = 14, line_width = 2 })
     local steps
     if guide_tab == "google" then
       steps =
-        "Easiest for multiple calendars:\n" ..
-        "Open  " .. cal_url .. "  on your phone\n" ..
-        "or scan QR: Menu -> Files -> Calendar QR\n\n" ..
+        "Phone manager: " .. cal_url .. "\n" ..
+        "QR code: Menu -> Files -> Calendar QR\n\n" ..
         "1. Open calendar.google.com (desktop site).\n" ..
-        "2. Settings (gear) -> pick each calendar you want.\n" ..
+        "2. Settings (gear) -> pick each calendar.\n" ..
         "3. Scroll to \"Integrate calendar\".\n" ..
-        "4. Copy \"Secret address in iCal format\" (.ics).\n" ..
-        "5. Paste with a name (Work, Personal, etc.)\n" ..
-        "   Repeat for up to 10 calendars!"
+        "4. Copy \"Secret address in iCal format\".\n" ..
+        "   (Subscribed calendars under \"Other calendars\"\n" ..
+        "    may show a Public or Secret .ics address.)"
+    elseif guide_tab == "icloud" then
+      steps =
+        "Phone manager: " .. cal_url .. "\n" ..
+        "QR code: Menu -> Files -> Calendar QR\n\n" ..
+        "Owned iCloud calendar:\n" ..
+        "1. Apple Calendar -> Calendars -> tap (i).\n" ..
+        "2. Public Calendar ON -> Share Link -> Copy.\n\n" ..
+        "Subscribed iOS calendar:\n" ..
+        "Tap (i) -> copy the Subscription URL (webcal://\n" ..
+        "or webcals://). On Mac: right-click -> Get Info."
     else
       steps =
-        "Easiest for multiple calendars:\n" ..
-        "Open  " .. cal_url .. "  on your phone\n" ..
-        "or scan QR: Menu -> Files -> Calendar QR\n\n" ..
-        "1. Open Apple Calendar on iPhone / iPad.\n" ..
-        "2. Tap Calendars -> tap (i) beside each calendar.\n" ..
-        "3. Turn Public Calendar ON -> Share Link -> Copy.\n" ..
-        "4. Paste with a name (Family, Home, etc.)\n" ..
-        "   webcal:// converts to https:// automatically."
+        "Phone manager: " .. cal_url .. "\n" ..
+        "QR code: Menu -> Files -> Calendar QR\n\n" ..
+        "Any subscription feed works (up to 10 total):\n" ..
+        "• Copy the webcal://, webcals://, or .ics link\n" ..
+        "  from sports, school, holidays, Airbnb, Outlook,\n" ..
+        "  Nextcloud, or Radicale.\n" ..
+        "• Note: some work/school Exchange feeds hide\n" ..
+        "  their URL — grab it from the original source."
     end
     g:text(m + 14, y + 12, W - 2 * m - 28, box_h - 24, steps,
       { font = C.fonts:size(W > 500 and 17 or 15), wrap = true })
-    button(g, m, H - 52, W - 2 * m, 42, "‹ Back to Calendar List", function() setup_tab = "list" end, true, 17)
+    button(g, m, H - 58, W - 2 * m, 50, "‹ Back to Calendar List", function() setup_tab = "list" end, true, 18)
   end
 end
 
@@ -704,50 +794,38 @@ local function draw_agenda(g, W, H)
   local cals = list_cals(false)
   local has_any = #cals > 0
 
-  -- Top row: Filter tabs + Setup + Sync
-  local bw_ref = W > 500 and 98 or 76
-  local bw_set = W > 500 and 92 or 74
-  local tab_area = W - 2 * m - bw_ref - bw_set - 16
-  local tw = (tab_area - 16) // 3
-  button(g, m, m, tw, 44, "All", function() filter = "all"; page = 1 end, filter == "all", 16)
-  button(g, m + tw + 8, m, tw, 44, "Google", function() filter = "google"; page = 1 end, filter == "google", 16)
-  button(g, m + 2 * (tw + 8), m, tw, 44, "iOS", function() filter = "icloud"; page = 1 end, filter == "icloud", 16)
-  button(g, W - m - bw_ref - bw_set - 8, m, bw_set, 44, "Setup", function() view = "setup"; setup_tab = "list" end, false, 16)
-  button(g, W - m - bw_ref, m, bw_ref, 44, loading and "…" or "Sync", function(ctx) refresh_all(ctx) end, true, 16)
+  -- Top row: ONLY 3 large, thumb-friendly 56px buttons (no cramped 5-button row!)
+  local bh_top = 56
+  local gap_top = 10
+  local bw_sync = W > 500 and 144 or 106
+  local bw_setup = W > 500 and 144 or 106
+  local bw_flt = W - 2 * m - bw_sync - bw_setup - 2 * gap_top
+  local flt_lbl = "Filter: " .. filter_display_name(cals) .. " ›"
+  button(g, m, m, bw_flt, bh_top, flt_lbl, function()
+    filter_page = 1
+    view = "filter"
+  end, filter ~= "all", 18)
+  button(g, m + bw_flt + gap_top, m, bw_setup, bh_top, "Setup", function()
+    view = "setup"
+    setup_tab = "list"
+  end, false, 18)
+  button(g, W - m - bw_sync, m, bw_sync, bh_top, loading and "Sync…" or "Sync", function(ctx)
+    refresh_all(ctx)
+  end, true, 18)
 
-  local y = m + 52
-
-  -- Optional per-calendar filter strip when >= 2 calendars are saved
-  if #cals >= 2 then
-    local chip_h = 30
-    local cx = m
-    local max_x = W - m
-    for _, c in ipairs(cals) do
-      local lbl = c.name:sub(1, 10)
-      local cw = math.max(58, math.min(118, #lbl * 10 + 18))
-      if cx + cw > max_x then break end
-      local key = "slot:" .. tostring(c.slot)
-      button(g, cx, y, cw, chip_h, lbl, function()
-        if filter == key then filter = "all" else filter = key end
-        page = 1
-      end, filter == key, 13)
-      cx = cx + cw + 6
-    end
-    y = y + chip_h + 6
-  end
-
-  local footer_h = 50
+  local y = m + bh_top + 10
+  local footer_h = 58
   local list = filtered_events()
   local d = local_now()
   local today_jd = ymd_to_days(d.year, d.month, d.day)
 
   if status_msg ~= "" then
     g:text(m + 2, y, W - 2 * m - 4, 22, status_msg, { font = C.fonts:size(14) })
-    y = y + 23
+    y = y + 24
   elseif not has_any then
     g:text(m + 2, y, W - 2 * m - 4, 22, "No calendars linked — tap Setup to add up to 10 calendars.",
       { font = C.fonts:size(14) })
-    y = y + 23
+    y = y + 24
   end
 
   if #list == 0 then
@@ -755,7 +833,7 @@ local function draw_agenda(g, W, H)
     g:rect(m, y, W - 2 * m, ch, { radius = 14, line_width = 2 })
     local cal_url = cal_url_hint()
     local msg = loading and (status_msg ~= "" and status_msg or "Downloading calendar feeds…")
-      or ((not has_any) and ("Connect Google, iOS / iCloud, or .ics calendars.\n\nOpen on your phone:\n" .. cal_url .. "\n\nOr scan QR: Menu -> Files -> Calendar QR")
+      or ((not has_any) and ("Connect Google, iOS / iCloud, or subscribed .ics calendars.\n\nOpen on your phone:\n" .. cal_url .. "\n\nOr scan QR: Menu -> Files -> Calendar QR")
       or "No upcoming events in the next 14 days.")
     g:text(m + 20, y + 20, W - 2 * m - 40, ch - 40, msg,
       { font = C.fonts:size(18), align = "center", valign = "middle", wrap = true })
@@ -812,17 +890,17 @@ local function draw_agenda(g, W, H)
 
     local fy = H - footer_h
     local bw3 = (W - 2 * m - 16) // 3
-    button(g, m, fy, bw3, 42, "‹ Prev", function() if page > 1 then page = page - 1 end end)
-    g:text(m + bw3 + 8, fy, bw3, 42, string.format("Page %d / %d", page, pages),
+    button(g, m, fy, bw3, 52, "‹ Prev", function() if page > 1 then page = page - 1 end end, false, 18)
+    g:text(m + bw3 + 8, fy, bw3, 52, string.format("Page %d / %d", page, pages),
       { font = C.fonts:size(17, { bold = true }), align = "center", valign = "middle" })
-    button(g, m + 2 * (bw3 + 8), fy, bw3, 42, "Next ›", function() if page < pages then page = page + 1 end end)
+    button(g, m + 2 * (bw3 + 8), fy, bw3, 52, "Next ›", function() if page < pages then page = page + 1 end end, false, 18)
     return
   end
 
   local fy = H - footer_h
   local b2 = (W - 2 * m - 10) // 2
-  button(g, m, fy, b2, 42, "Manage Calendars", function() view = "setup"; setup_tab = "list" end, true)
-  button(g, m + b2 + 10, fy, b2, 42, "Refresh", function(ctx) refresh_all(ctx) end)
+  button(g, m, fy, b2, 52, "Manage Calendars", function() view = "setup"; setup_tab = "list" end, true, 17)
+  button(g, m + b2 + 10, fy, b2, 52, "Refresh", function(ctx) refresh_all(ctx) end, false, 18)
 end
 
 function on_draw(ctx, g)
@@ -831,6 +909,8 @@ function on_draw(ctx, g)
   local W, H = ctx.screen.width, ctx.screen.height
   if view == "setup" then
     draw_setup(g, W, H)
+  elseif view == "filter" then
+    draw_filter(g, W, H)
   else
     draw_agenda(g, W, H)
   end
@@ -847,7 +927,7 @@ function on_input(ctx, ev)
     end
   elseif ev.type == "key" and ev.phase == "down" then
     if ev.key == "back" or ev.key == "esc" then
-      if view == "setup" then view = "agenda"; ctx:invalidate(); return true end
+      if view == "setup" or view == "filter" then view = "agenda"; ctx:invalidate(); return true end
       return false
     elseif ev.key == "up" or ev.key == "left" then
       if page > 1 then page = page - 1; ctx:invalidate(); return true end

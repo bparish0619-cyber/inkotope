@@ -58,7 +58,7 @@
 
   <div class="card">
     <h2>1. Enable BLE OTA on the Sticky</h2>
-    <p>Open <b>Settings &rarr; Wireless</b> on the Sticky and tap <b>Start BLE OTA</b>. The device will advertise as <code>Parchment-OTA</code> (or <code>Inkotope-OTA</code> on older builds).</p>
+    <p>Open <b>Settings &rarr; Wireless</b> on the Sticky and tap <b>Start BLE OTA</b>. The device will advertise as <code>Parchment-OTA</code>.</p>
     <div class="row">
       <button id="btnConnect">Connect to Sticky</button>
       <button id="btnDisconnect" class="secondary" disabled>Disconnect</button>
@@ -153,9 +153,9 @@
         return;
       }
       try {
-        log('Requesting Parchment-OTA / Inkotope-OTA device...');
+        log('Requesting Parchment-OTA device...');
         const picked = await navigator.bluetooth.requestDevice({
-          filters: [{ name: 'Parchment-OTA' }, { name: 'Inkotope-OTA' }, { services: [SVC_UUID] }],
+          filters: [{ name: 'Parchment-OTA' }, { services: [SVC_UUID] }],
           optionalServices: [SVC_UUID],
         });
         if (device) {
