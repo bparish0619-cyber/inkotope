@@ -74,9 +74,11 @@ jobs:
           fi
           python3 - "$VERSION" <<'EOF'
           import json, sys
+          from datetime import datetime, timezone
           p = "site/manifest.json"
           m = json.load(open(p))
           m["version"] = sys.argv[1]
+          m["built_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           json.dump(m, open(p, "w"), indent=2)
           print(open(p).read())
           EOF

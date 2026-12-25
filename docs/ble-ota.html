@@ -185,26 +185,49 @@
       if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
     };
 
-    function loadFirmware(buf, label) {
+    function fmtTimestamp(isoOrDate) {
+      if (!isoOrDate) return '';
+      const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+    }
+
+    function loadFirmware(buf, label, builtAt) {
       fwBytes = new Uint8Array(buf);
       fwCrc = crc32(fwBytes);
-      $('fileInfo').textContent = `${label}: ${(fwBytes.length / 1024).toFixed(1)} KB · CRC32 0x${fwCrc.toString(16).padStart(8, '0')}`;
-      log(`Loaded ${label} (${fwBytes.length} bytes, CRC32 0x${fwCrc.toString(16).padStart(8, '0')})`);
+      const ts = fmtTimestamp(builtAt);
+      const meta = ts ? ` · Built ${ts}` : '';
+      const crcHex = `0x${fwCrc.toString(16).padStart(8, '0')}`;
+      $('fileInfo').textContent = `${label}${meta} · ${(fwBytes.length / 1024).toFixed(1)} KB · CRC32 ${crcHex}`;
+      log(`Loaded ${label}${ts ? ' (' + ts + ')' : ''} (${fwBytes.length} bytes, CRC32 ${crcHex})`);
       updateButtons();
     }
 
     $('fileInput').onchange = async e => {
       const f = e.target.files[0];
       if (!f) return;
-      loadFirmware(await f.arrayBuffer(), f.name);
+      loadFirmware(await f.arrayBuffer(), f.name, f.lastModified ? new Date(f.lastModified) : null);
     };
 
     $('btnLatest').onclick = async () => {
       try {
-        log('Fetching ./firmware/parchment-os.ota.bin...');
-        const r = await fetch('./firmware/parchment-os.ota.bin');
+        log('Checking latest build manifest...');
+        let ver = '';
+        let builtAt = '';
+        try {
+          const mr = await fetch('./manifest.json', { cache: 'no-store' });
+          if (mr.ok) {
+            const m = await mr.json();
+            if (m && m.version) ver = String(m.version);
+            if (m && m.built_at) builtAt = String(m.built_at);
+          }
+        } catch (_) {}
+        const label = ver ? `Parchment OS v${ver}` : 'latest parchment-os.ota.bin';
+        log(`Fetching ${label}...`);
+        const r = await fetch('./firmware/parchment-os.ota.bin', { cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        loadFirmware(await r.arrayBuffer(), 'latest parchment-os.ota.bin');
+        if (!builtAt) builtAt = r.headers.get('Last-Modified') || '';
+        loadFirmware(await r.arrayBuffer(), label, builtAt);
       } catch (e) {
         log('Failed to fetch latest OTA build: ' + e.message);
       }
