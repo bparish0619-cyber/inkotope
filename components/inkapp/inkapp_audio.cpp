@@ -749,6 +749,12 @@ static void ai_task_(void * /*arg*/) {
   if (m_c.empty()) m_c = "claude-sonnet-5-6";
 
 #ifdef USE_WIFI
+  if (!wifi_enabled()) {
+    set_error_("Wi-Fi is off. Enable Wi-Fi in Quick Bar or Settings -> Wireless.");
+    g_ai_task = nullptr;
+    vTaskDelete(nullptr);
+    return;
+  }
   bool restore_ps = wifi_power_save();
   if (restore_ps)
     esp_wifi_set_ps(WIFI_PS_NONE);
@@ -757,6 +763,23 @@ static void ai_task_(void * /*arg*/) {
 
   std::string err, title, summary, actions, transcript, raw_out, used;
   bool ok = false;
+#ifdef USE_WIFI
+  if (wifi_ip().empty()) {
+    uint32_t wt = millis();
+    while (wifi_ip().empty() && (millis() - wt) < 6000UL) {
+      vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    if (wifi_ip().empty()) {
+      inkapp_cpu_boost(false);
+      if (restore_ps && wifi_power_save())
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+      set_error_("Wi-Fi not connected. Check signal in Settings -> Wireless.");
+      g_ai_task = nullptr;
+      vTaskDelete(nullptr);
+      return;
+    }
+  }
+#endif
   if (prov == "openai") {
     used = "openai";
     if (k_openai.empty()) {

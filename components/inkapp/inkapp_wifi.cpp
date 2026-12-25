@@ -54,10 +54,36 @@ static volatile bool g_own_scan = false;       // we started the active scan
 static std::vector<SeenNetwork> g_raw;         // populated in the event task
 static volatile bool g_raw_ready = false;
 
-static void apply_rf_() {
+static void apply_rf_(bool pre_connect = true) {
   esp_wifi_set_ps(g_power_save ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
-  // 80 = 20.0 dBm max TX power (units of 0.25 dBm) for best 2.4 GHz link margin
+  if (pre_connect) {
+    // 20 MHz (HT20) halves noise bandwidth vs HT40 (~+3 dB effective SNR / range on 2.4 GHz)
+    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    // Keep 802.11b/g/n enabled so weak links can fall back to robust long-range rates
+    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+  }
+  // 12 s inactive timeout avoids dropping weak links after a few missed beacons
+  esp_wifi_set_inactive_time(WIFI_IF_STA, 12);
+  // 80 = 20.0 dBm max regulatory TX power (units of 0.25 dBm)
   esp_wifi_set_max_tx_power(80);
+}
+
+static void sta_rf_event_(void *, esp_event_base_t, int32_t event_id, void *) {
+  if (event_id == WIFI_EVENT_STA_START) {
+    apply_rf_(true);
+  } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
+    apply_rf_(false);
+    int8_t txp = 0;
+    esp_wifi_get_max_tx_power(&txp);
+    wifi_bandwidth_t bw = WIFI_BW_HT20;
+    esp_wifi_get_bandwidth(WIFI_IF_STA, &bw);
+    wifi_ap_record_t ap{};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+      ESP_LOGI(TAG, "Wi-Fi RF active: %s, 11b/g/n, tx_max=%.2f dBm, ch=%u, rssi=%d dBm, ps=%s",
+               bw == WIFI_BW_HT40 ? "HT40" : "HT20", txp * 0.25f, (unsigned) ap.primary,
+               (int) ap.rssi, g_power_save ? "MIN_MODEM" : "NONE");
+    }
+  }
 }
 
 static void nvs_load_() {
@@ -169,6 +195,8 @@ void wifi_boot() {
 #ifdef INK_WIFI
   g_lock = xSemaphoreCreateMutex();
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, scan_done_, nullptr);
+  esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, sta_rf_event_, nullptr);
+  esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, sta_rf_event_, nullptr);
   auto *w = wifi::global_wifi_component;
   if (w != nullptr) {
     auto ap = w->get_sta();
@@ -224,7 +252,7 @@ void wifi_set_power_save(bool on) {
     nvs_commit(h);
     nvs_close(h);
   }
-  apply_rf_();
+  apply_rf_(false);
   ESP_LOGI(TAG, "Wi-Fi power save: %s", on ? "MIN_MODEM" : "NONE (max performance)");
 #endif
 }
