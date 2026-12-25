@@ -885,7 +885,7 @@ class FileHandler : public AsyncWebHandler {
       request->send(200, "application/json", resp.c_str());
       return;
     }
-    const int64_t now_ep = (int64_t) time(nullptr);
+    const int64_t now_ep = (int64_t) ::time(nullptr);
     const bool valid = now_ep >= 1704067200LL;
     std::string resp = std::string("{\"ok\":true,\"epoch\":") + std::to_string(now_ep) +
                        ",\"valid\":" + (valid ? "true" : "false") + "}";

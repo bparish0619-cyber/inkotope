@@ -85,9 +85,9 @@ esphome:
             }
         - pcf8563.read_time:
         - lambda: |-
-            if (time(nullptr) >= 1704067200) {
+            if (::time(nullptr) >= 1704067200) {
               id(time_source) = 1;
-              ESP_LOGI("time", "Loaded valid epoch %lld from PCF8563 RTC", (long long) time(nullptr));
+              ESP_LOGI("time", "Loaded valid epoch %lld from PCF8563 RTC", (long long) ::time(nullptr));
             }
             id(apps).set_redraw_callback([](bool full) -> bool {
               if (id(boot_splash) || id(page) != 30) return true;
