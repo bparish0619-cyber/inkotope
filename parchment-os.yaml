@@ -14,6 +14,7 @@ esphome:
   friendly_name: ${friendly_name}
   includes:
     - <esp_sleep.h>
+    - <esp_wifi.h>
     - <driver/gpio.h>
     - <driver/rtc_io.h>
     - <esp_http_server.h>
@@ -149,13 +150,9 @@ esphome:
               id(apps).start("dashboard");
             } else {
               id(page) = 0;
-              if (id(timer_wake)) {
-                // Keep a short 30s reachable window on periodic timer wake unless user interacts
-                id(last_action_ms) = millis() - 272000UL;
-                id(timer_wake) = false;
-              } else {
-                id(last_action_ms) = millis();
-              }
+              // On timer wake, keep a short 25s reachable window until user taps/presses a button
+              id(last_action_ms) = millis();
+            id(timer_wake) = false;
               id(draw_screen).execute();
             }
 
@@ -242,6 +239,11 @@ inkapp:
       version: "2.0.0"
       description: "Live teletext on e-ink (ARD, NDR, hr, SWR, ORF, SRF, Ceefax, Webfax)"
       file: apps/teletext/index.lua
+    - id: calendar
+      name: "Calendar"
+      version: "1.0.0"
+      description: "Google & iOS/iCloud calendar agenda (.ics feeds) with setup guide"
+      file: apps/calendar/index.lua
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -341,7 +343,7 @@ globals:
   - {id: night_style, type: int, restore_value: true, initial_value: "0"}
   - {id: night_wifi_off, type: bool, restore_value: true, initial_value: "false"}
   - {id: night_saved_wifi, type: bool, initial_value: "false"}
-  - {id: deep_sleep_enabled, type: bool, restore_value: true, initial_value: "false"}
+  - {id: deep_sleep_enabled, type: bool, restore_value: true, initial_value: "true"}
   - {id: deep_sleeping, type: bool, initial_value: "false"}
   - {id: skip_splash, type: bool, initial_value: "false"}
   - {id: timer_wake, type: bool, initial_value: "false"}
@@ -436,35 +438,36 @@ font:
           "\u30A4", "\u30A6", "\u30A8", "\u30A9", "\u30AA", "\u30AB", "\u30AC", "\u30AD", "\u30AE", "\u30AF", "\u30B0", "\u30B2", "\u30B4", "\u30B6", "\u30B7", "\u30B8",
           "\u30B9", "\u30BB", "\u30BD", "\u30BE", "\u30BF", "\u30C0", "\u30C1", "\u30C3", "\u30C4", "\u30C6", "\u30C7", "\u30C8", "\u30C9", "\u30CA", "\u30CB", "\u30CD",
           "\u30CE", "\u30D0", "\u30D5", "\u30D7", "\u30D8", "\u30DA", "\u30DB", "\u30DC", "\u30DD", "\u30DE", "\u30DF", "\u30E0", "\u30E1", "\u30E2", "\u30E3", "\u30E4",
-          "\u30E5", "\u30E7", "\u30E9", "\u30EA", "\u30EB", "\u30EC", "\u30ED", "\u30EF", "\u30F3", "\u30FB", "\u30FC", "\u4E00", "\u4E09", "\u4E0A", "\u4E0B", "\u4E0D",
-          "\u4E2D", "\u4E86", "\u4E88", "\u4E8C", "\u4E94", "\u4ECA", "\u4F11", "\u4F5C", "\u4FDD", "\u4FE1", "\u505C", "\u5099", "\u50CF", "\u5145", "\u5148", "\u5165",
-          "\u516D", "\u518D", "\u51FA", "\u5206", "\u5207", "\u521D", "\u523B", "\u524D", "\u529B", "\u52B9", "\u52D5", "\u5358", "\u5373", "\u539F", "\u53BB", "\u53CD",
-          "\u53D6", "\u53EF", "\u53F3", "\u540C", "\u5411", "\u56DB", "\u56DE", "\u56FA", "\u571F", "\u5727", "\u5728", "\u5747", "\u57FA", "\u58F0", "\u5909", "\u591C",
-          "\u5927", "\u5929", "\u597D", "\u59CB", "\u5B58", "\u5B8C", "\u5B9A", "\u5B9F", "\u5BFE", "\u5C4B", "\u5DE6", "\u5E30", "\u5E38", "\u5E73", "\u5E74", "\u5EA6",
-          "\u5F0F", "\u5F31", "\u5F62", "\u5F97", "\u5FA9", "\u614B", "\u6210", "\u623B", "\u629E", "\u62BC", "\u63A5", "\u63A8", "\u64CD", "\u653E", "\u65B0", "\u65E2",
-          "\u65E5", "\u660E", "\u661F", "\u6620", "\u6642", "\u666E", "\u66DC", "\u66F4", "\u66FF", "\u6700", "\u6708", "\u6709", "\u671F", "\u6728", "\u672A", "\u672C",
-          "\u6821", "\u691C", "\u697D", "\u69CB", "\u6A19", "\u6B21", "\u6B62", "\u6B63", "\u6B8B", "\u6BCE", "\u6C17", "\u6C34", "\u6C60", "\u6D88", "\u6E08", "\u6E29",
-          "\u6E2C", "\u6E80", "\u6E96", "\u706B", "\u7121", "\u72B6", "\u72EC", "\u73FE", "\u7406", "\u751F", "\u7528", "\u753B", "\u767A", "\u7701", "\u77ED", "\u793A",
-          "\u79D2", "\u7B56", "\u7BA1", "\u7BC0", "\u7D04", "\u7D22", "\u7D30", "\u7D66", "\u7D9A", "\u7DDA", "\u7DE8", "\u81EA", "\u822C", "\u826F", "\u8272", "\u884C",
-          "\u8868", "\u898B", "\u8A00", "\u8A08", "\u8A2D", "\u8A73", "\u8A9E", "\u8AAD", "\u8CBB", "\u8EE2", "\u8FBC", "\u9001", "\u901A", "\u904B", "\u904E", "\u9078",
-          "\u90E8", "\u91D1", "\u9332", "\u9577", "\u9589", "\u958B", "\u9593", "\u96C6", "\u96FB", "\u975E", "\u9762", "\u97F3", "\uFF01", "\uFF08", "\uFF09", "\uFF1A"
+          "\u30E5", "\u30E7", "\u30E9", "\u30EA", "\u30EB", "\u30EC", "\u30ED", "\u30EF", "\u30F3", "\u30FB", "\u30FC", "\u4E00", "\u4E0A", "\u4E0B", "\u4E0D", "\u4E2D",
+          "\u4ECA", "\u4F11", "\u4F5C", "\u4FDD", "\u4FE1", "\u505C", "\u50CF", "\u5145", "\u5148", "\u5165", "\u51FA", "\u5206", "\u5207", "\u521D", "\u523B", "\u524D",
+          "\u529B", "\u52B9", "\u52D5", "\u5358", "\u5373", "\u539F", "\u53BB", "\u53CD", "\u53D6", "\u53EF", "\u53F3", "\u540C", "\u5411", "\u56DE", "\u56FA", "\u5727",
+          "\u5728", "\u5747", "\u57FA", "\u58F0", "\u5909", "\u591C", "\u5927", "\u597D", "\u59CB", "\u5B58", "\u5B9A", "\u5BFE", "\u5C4B", "\u5DE6", "\u5E30", "\u5E38",
+          "\u5E73", "\u5E74", "\u5EA6", "\u5F0F", "\u5F31", "\u5F62", "\u5F97", "\u5FA9", "\u614B", "\u6210", "\u623B", "\u629E", "\u62BC", "\u63A5", "\u63A8", "\u64CD",
+          "\u653E", "\u65B0", "\u65E2", "\u65E5", "\u6620", "\u6642", "\u666E", "\u66F4", "\u66FF", "\u6700", "\u6708", "\u6709", "\u671F", "\u672A", "\u672C", "\u6821",
+          "\u691C", "\u697D", "\u69CB", "\u6A19", "\u6B21", "\u6B62", "\u6B63", "\u6B8B", "\u6BCE", "\u6C60", "\u6D88", "\u6E29", "\u6E2C", "\u6E80", "\u6E96", "\u7121",
+          "\u72B6", "\u72EC", "\u73FE", "\u7406", "\u7528", "\u753B", "\u7701", "\u77ED", "\u793A", "\u79D2", "\u7B56", "\u7BA1", "\u7BC0", "\u7D04", "\u7D22", "\u7D66",
+          "\u7D9A", "\u7DDA", "\u7DE8", "\u81EA", "\u822C", "\u826F", "\u8868", "\u898B", "\u8A00", "\u8A08", "\u8A2D", "\u8A9E", "\u8AAD", "\u8CBB", "\u8EE2", "\u9001",
+          "\u901A", "\u9078", "\u90E8", "\u9332", "\u9577", "\u9589", "\u958B", "\u9593", "\u96C6", "\u96FB", "\u975E", "\u9762", "\u97F3", "\uFF01", "\uFF08", "\uFF09",
+          "\uFF1A"
         ]
       - file: "fonts/parchment_cjk_sc.otf"
         glyphs: [
-          "\u4E0E", "\u4E3B", "\u4E4B", "\u4E50", "\u4E66", "\u4E8E", "\u4EAE", "\u4EC5", "\u4ECE", "\u4EE5", "\u4EEA", "\u4EF6", "\u4F20", "\u4F30", "\u4F53", "\u4F59",
-          "\u4F60", "\u4F73", "\u4F7F", "\u4F9B", "\u5168", "\u5173", "\u5177", "\u5178", "\u5185", "\u518C", "\u5199", "\u51C6", "\u51FB", "\u5212", "\u5230", "\u5236",
-          "\u5237", "\u5269", "\u529E", "\u529F", "\u52A0", "\u52A8", "\u52A9", "\u52BF", "\u533A", "\u5355", "\u5357", "\u5361", "\u538B", "\u53D1", "\u5408", "\u540E",
-          "\u542F", "\u548C", "\u54CD", "\u5524", "\u5668", "\u56FE", "\u5907", "\u5B89", "\u5B9E", "\u5BB6", "\u5BB9", "\u5BC6", "\u5BF9", "\u5BFC", "\u5C01", "\u5C0F",
-          "\u5C1A", "\u5C31", "\u5C40", "\u5C45", "\u5C4F", "\u5DE5", "\u5DF2", "\u5E18", "\u5E2E", "\u5E55", "\u5E93", "\u5E94", "\u5F00", "\u5F55", "\u5F71", "\u5F80",
-          "\u5F85", "\u5FBD", "\u5FEB", "\u6001", "\u6027", "\u60C5", "\u6216", "\u623F", "\u624B", "\u6253", "\u626B", "\u627E", "\u62E9", "\u6301", "\u6307", "\u6309",
-          "\u6362", "\u636E", "\u6377", "\u63A7", "\u63CF", "\u6458", "\u64AD", "\u6539", "\u6548", "\u6570", "\u6587", "\u65B9", "\u65CB", "\u65E0", "\u65F6", "\u663E",
-          "\u665A", "\u667A", "\u6682", "\u6781", "\u6807", "\u680F", "\u6837", "\u683C", "\u6846", "\u6A21", "\u6B22", "\u6B65", "\u6BB5", "\u6BCF", "\u6C14", "\u6CA1",
-          "\u6CD5", "\u6D41", "\u6D4B", "\u6D4F", "\u6DF1", "\u6DFB", "\u6E05", "\u6E90", "\u6ED1", "\u6EDA", "\u6EE1", "\u70B9", "\u7247", "\u7259", "\u73B0", "\u73ED",
-          "\u7535", "\u756A", "\u7684", "\u76D8", "\u76F8", "\u7720", "\u786E", "\u7A0B", "\u7A97", "\u7ACB", "\u7AD9", "\u7AE0", "\u7B14", "\u7B2C", "\u7B80", "\u7B97",
-          "\u7C4D", "\u7EA6", "\u7EBF", "\u7ECF", "\u7ED9", "\u7EDC", "\u7EE7", "\u7EEA", "\u7EED", "\u7F51", "\u7F6E", "\u7FFB", "\u8017", "\u80FD", "\u81F4", "\u822A",
-          "\u8282", "\u8304", "\u83DC", "\u84DD", "\u85CF", "\u8981", "\u89C8", "\u89E6", "\u8BA1", "\u8BA4", "\u8BA9", "\u8BB0", "\u8BB8", "\u8BBE", "\u8BC1", "\u8BE6",
-          "\u8BED", "\u8BF7", "\u8C22", "\u8DF3", "\u8F6C", "\u8F7D", "\u8F83", "\u8FC7", "\u8FCE", "\u8FD0", "\u8FD4", "\u8FDE", "\u9002", "\u9009", "\u914D", "\u9192",
-          "\u91CD", "\u91CF", "\u9488", "\u949F", "\u94A5", "\u9501", "\u9502", "\u952E", "\u957F", "\u95ED", "\u95F2", "\u95F4", "\u95F9", "\u968F", "\u9690", "\u9875",
+          "\u4E09", "\u4E0E", "\u4E3B", "\u4E4B", "\u4E50", "\u4E66", "\u4E86", "\u4E88", "\u4E8C", "\u4E8E", "\u4E94", "\u4EAE", "\u4EC5", "\u4ECE", "\u4EE5", "\u4EEA",
+          "\u4EF6", "\u4F20", "\u4F30", "\u4F53", "\u4F59", "\u4F60", "\u4F73", "\u4F7F", "\u4F9B", "\u5099", "\u5168", "\u516D", "\u5173", "\u5177", "\u5178", "\u5185",
+          "\u518C", "\u518D", "\u5199", "\u51C6", "\u51FB", "\u5212", "\u5230", "\u5236", "\u5237", "\u5269", "\u529E", "\u529F", "\u52A0", "\u52A8", "\u52A9", "\u52BF",
+          "\u533A", "\u5355", "\u5357", "\u5361", "\u538B", "\u53D1", "\u5408", "\u540E", "\u542F", "\u548C", "\u54CD", "\u5524", "\u5668", "\u56DB", "\u56FE", "\u571F",
+          "\u5907", "\u5929", "\u5B57", "\u5B89", "\u5B8C", "\u5B9E", "\u5B9F", "\u5BB6", "\u5BB9", "\u5BC6", "\u5BF9", "\u5BFC", "\u5C01", "\u5C0F", "\u5C1A", "\u5C31",
+          "\u5C40", "\u5C45", "\u5C4F", "\u5DE5", "\u5DF2", "\u5E18", "\u5E2E", "\u5E55", "\u5E93", "\u5E94", "\u5F00", "\u5F55", "\u5F71", "\u5F80", "\u5F85", "\u5FBD",
+          "\u5FEB", "\u6001", "\u6027", "\u60C5", "\u6216", "\u623F", "\u624B", "\u6253", "\u626B", "\u627E", "\u62E9", "\u6301", "\u6307", "\u6309", "\u6362", "\u636E",
+          "\u6377", "\u63A7", "\u63CF", "\u6458", "\u64AD", "\u6539", "\u6548", "\u6570", "\u6587", "\u65B9", "\u65CB", "\u65E0", "\u65F6", "\u660E", "\u661F", "\u663E",
+          "\u665A", "\u667A", "\u6682", "\u66DC", "\u6728", "\u6781", "\u6807", "\u680F", "\u6837", "\u683C", "\u6846", "\u6A21", "\u6B22", "\u6B65", "\u6BB5", "\u6BCF",
+          "\u6C14", "\u6C17", "\u6C34", "\u6CA1", "\u6CD5", "\u6D41", "\u6D4B", "\u6D4F", "\u6DF1", "\u6DFB", "\u6E05", "\u6E08", "\u6E90", "\u6ED1", "\u6EDA", "\u6EE1",
+          "\u706B", "\u70B9", "\u7247", "\u7259", "\u73B0", "\u73ED", "\u751F", "\u7535", "\u756A", "\u767A", "\u7684", "\u76D8", "\u76F8", "\u7720", "\u786E", "\u7A0B",
+          "\u7A97", "\u7ACB", "\u7AD9", "\u7AE0", "\u7B14", "\u7B2C", "\u7B80", "\u7B97", "\u7C4D", "\u7D30", "\u7EA6", "\u7EBF", "\u7ECF", "\u7ED9", "\u7EDC", "\u7EE7",
+          "\u7EEA", "\u7EED", "\u7F51", "\u7F6E", "\u7FFB", "\u8017", "\u80FD", "\u81F4", "\u822A", "\u8272", "\u8282", "\u8304", "\u83DC", "\u84DD", "\u85CF", "\u884C",
+          "\u8981", "\u89C8", "\u89E6", "\u8A73", "\u8BA1", "\u8BA4", "\u8BA9", "\u8BB0", "\u8BB8", "\u8BBE", "\u8BC1", "\u8BE6", "\u8BED", "\u8BF7", "\u8C22", "\u8DF3",
+          "\u8F6C", "\u8F7D", "\u8F83", "\u8FBC", "\u8FC7", "\u8FCE", "\u8FD0", "\u8FD4", "\u8FDE", "\u9002", "\u9009", "\u904B", "\u904E", "\u914D", "\u9192", "\u91CD",
+          "\u91CF", "\u91D1", "\u9488", "\u949F", "\u94A5", "\u9501", "\u9502", "\u952E", "\u957F", "\u95ED", "\u95F2", "\u95F4", "\u95F9", "\u968F", "\u9690", "\u9875",
           "\u9884", "\u989C", "\u9ED8", "\uFF0C"
         ]
   - {file: "gfonts://Inter@400", id: f_small, size: 17, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
@@ -732,7 +735,7 @@ sensor:
   - platform: wifi_signal
     id: wifi_signal_dbm
     name: "Wi-Fi Signal"
-    update_interval: 300s
+    update_interval: 600s
     entity_category: diagnostic
   - platform: template
     id: battery_level
@@ -741,7 +744,7 @@ sensor:
     device_class: battery
     state_class: measurement
     accuracy_decimals: 0
-    update_interval: 300s
+    update_interval: 600s
     lambda: |-
       id(read_battery_gauge).execute();
       return id(bat_ok) ? id(bat_soc) : NAN;
@@ -819,7 +822,7 @@ binary_sensor:
     pin: {number: GPIO5, mode: INPUT_PULLUP, inverted: true}
     id: button_up
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -830,7 +833,7 @@ binary_sensor:
     pin: {number: GPIO6, mode: INPUT_PULLUP, inverted: true}
     id: button_down
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -845,6 +848,7 @@ binary_sensor:
       then:
         - lambda: |-
             id(last_action_ms) = millis();
+            id(timer_wake) = false;
             id(ok_start) = millis();
             id(ok_acked) = false;
             if (id(timer_done) || id(alarm_active)) {
@@ -883,6 +887,7 @@ touchscreen:
             id(t_y0) = id(t_y1) = touch.y;
             id(t_start) = millis();
             id(last_action_ms) = millis();
+            id(timer_wake) = false;
             id(touch_rotation) = id(rotation);
             if (id(page) == 30 && !id(touch_locked) && !id(quick_bar_open) && !id(boot_splash)) {
               int x = touch.x, y = touch.y;
@@ -1440,6 +1445,9 @@ script:
           if (wake_sec > 0) {
             esp_sleep_enable_timer_wakeup((uint64_t) wake_sec * 1000000ULL);
           }
+          #ifdef USE_WIFI
+          esp_wifi_stop();
+          #endif
           esp_deep_sleep_start();
 
   - id: draw_screen
@@ -1726,7 +1734,9 @@ script:
             }
             redraw = true;
           } else if (kind == "clockstyle") {
-            id(clock_style) = atoi(t[1].c_str()) % 3;
+            if (t[1] == "next") id(clock_style) = (id(clock_style) + 1) % 6;
+            else if (t[1] == "prev") id(clock_style) = (id(clock_style) + 5) % 6;
+            else id(clock_style) = ((atoi(t[1].c_str()) % 6) + 6) % 6;
             redraw = true;
           } else if (kind == "timefmt") {
             id(clock_12h) = (t[1] == "12");
@@ -1937,8 +1947,11 @@ interval:
           }
           if (id(deep_sleep_enabled) && id(setup_done) && (id(page) == 0 || id(page) == 21) &&
               id(timer_end) == 0 && id(pomo_end) == 0 && !id(quick_bar_open) &&
-              (millis() - id(last_action_ms) >= 300000UL)) {
-            id(enter_deep_sleep).execute(900);
+              gpio_get_level(GPIO_NUM_9) == 0) {
+            const uint32_t idle_limit = id(timer_wake) ? 25000UL : 180000UL;
+            if (millis() - id(last_action_ms) >= idle_limit) {
+              id(enter_deep_sleep).execute(id(page) == 21 ? 1800 : 900);
+            }
           }
   - interval: 150ms
     then:
@@ -2118,7 +2131,7 @@ interval:
           }
   # Power-optimized auto-rotation: 2 Hz polling (skipped when off, Night Mode, BLE OTA, or motion app active),
   # low-power 12.5 Hz IMU mode, EMA smoothing, shake suppression, 26-degree hysteresis dead zone
-  - interval: 500ms
+  - interval: 1000ms
     then:
       - lambda: |-
           if (id(boot_splash) || id(page) == 21 || id(apps).ble_ota_active() || !id(auto_rotate).state) return;
@@ -2150,7 +2163,7 @@ interval:
             id(orient_gz) = az;
             id(orient_filtered) = true;
           } else {
-            const float alpha = 0.35f;
+            const float alpha = 0.50f;
             id(orient_gx) += alpha * (ax - id(orient_gx));
             id(orient_gy) += alpha * (ay - id(orient_gy));
             id(orient_gz) += alpha * (az - id(orient_gz));
@@ -2619,6 +2632,123 @@ display:
           std::string time_s = std::string(hh) + ":" + mi;
           it.print(BW / 2, top_y + box_h / 2 - 10, portrait ? id(f_timer) : id(f_clock), S, TextAlign::CENTER, time_s.c_str());
           it.print(BW / 2, top_y + box_h - 36, id(f_medium), S, TextAlign::BOTTOM_CENTER, date_str);
+        } else if (cstyle == 3) {
+          // Flip (Split-Flap Retro Desk Clock)
+          const int top_y = show_logo_now ? (portrait ? 128 : 112) : 26;
+          const int bot_y = BH - 96;
+          const int avail_h = bot_y - top_y;
+          char hh2[4];
+          snprintf(hh2, sizeof(hh2), use_12h ? "%2d" : "%02d", disp_h);
+          if (portrait) {
+            const int tw = 276, th = std::min(198, (avail_h - 92) / 2);
+            const int gap = 18;
+            const int sy = top_y + 38 + std::max(0, (avail_h - 86 - (2 * th + gap)) / 2);
+            it.print(BW / 2, sy - 28, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
+            rrect((BW - tw) / 2, sy, tw, th, 20, S);
+            it.print(BW / 2, sy + th / 2 - 4, id(f_timer), W, TextAlign::CENTER, hh2);
+            esphome::inkapp::fast_fill(it, (BW - tw) / 2, sy + th / 2 - 3, tw, 6, W);
+            const int sy2 = sy + th + gap;
+            rrect((BW - tw) / 2, sy2, tw, th, 20, S);
+            it.print(BW / 2, sy2 + th / 2 - 4, id(f_timer), W, TextAlign::CENTER, mi);
+            esphome::inkapp::fast_fill(it, (BW - tw) / 2, sy2 + th / 2 - 3, tw, 6, W);
+            it.print(BW / 2, sy2 + th + 16, id(f_heading), S, TextAlign::TOP_CENTER, date_str);
+          } else {
+            const int tw = 264, th = std::min(196, avail_h - 76);
+            const int gap = 28;
+            const int sx = (BW - (2 * tw + gap)) / 2;
+            const int sy = top_y + 32 + std::max(0, (avail_h - 76 - th) / 2);
+            it.print(BW / 2, sy - 28, id(f_text_b), S, TextAlign::TOP_CENTER, wd_line.c_str());
+            rrect(sx, sy, tw, th, 20, S);
+            it.print(sx + tw / 2, sy + th / 2 - 4, id(f_timer), W, TextAlign::CENTER, hh2);
+            esphome::inkapp::fast_fill(it, sx, sy + th / 2 - 3, tw, 6, W);
+            rrect(sx + tw + gap, sy, tw, th, 20, S);
+            it.print(sx + tw + gap + tw / 2, sy + th / 2 - 4, id(f_timer), W, TextAlign::CENTER, mi);
+            esphome::inkapp::fast_fill(it, sx + tw + gap, sy + th / 2 - 3, tw, 6, W);
+            it.print(BW / 2, sy + th + 14, id(f_heading), S, TextAlign::TOP_CENTER, date_str);
+          }
+        } else if (cstyle == 4) {
+          // Words (Typographic Word Clock + 4 exact minute dots)
+          const int top_y = show_logo_now ? (portrait ? 132 : 114) : 30;
+          const int box_h = BH - 98 - top_y;
+          card(m, top_y, BW - 2 * m, box_h, false);
+          static const char *const HWORDS[12] = {
+            "TWELVE", "ONE", "TWO", "THREE", "FOUR", "FIVE",
+            "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN"
+          };
+          const int rem = now.minute % 5;
+          const int bucket = (now.minute / 5) * 5;
+          int h_idx = now.hour % 12;
+          if (bucket >= 35) h_idx = (h_idx + 1) % 12;
+          std::string line1 = "IT IS", line2 = "", line3 = "", line4 = "";
+          switch (bucket) {
+            case 0:  line2 = HWORDS[h_idx]; line3 = "O'CLOCK"; break;
+            case 5:  line2 = "FIVE"; line3 = "PAST"; line4 = HWORDS[h_idx]; break;
+            case 10: line2 = "TEN"; line3 = "PAST"; line4 = HWORDS[h_idx]; break;
+            case 15: line2 = "QUARTER"; line3 = "PAST"; line4 = HWORDS[h_idx]; break;
+            case 20: line2 = "TWENTY"; line3 = "PAST"; line4 = HWORDS[h_idx]; break;
+            case 25: line2 = "TWENTY FIVE"; line3 = "PAST"; line4 = HWORDS[h_idx]; break;
+            case 30: line2 = "HALF PAST"; line3 = HWORDS[h_idx]; break;
+            case 35: line2 = "TWENTY FIVE"; line3 = "TO"; line4 = HWORDS[h_idx]; break;
+            case 40: line2 = "TWENTY"; line3 = "TO"; line4 = HWORDS[h_idx]; break;
+            case 45: line2 = "QUARTER"; line3 = "TO"; line4 = HWORDS[h_idx]; break;
+            case 50: line2 = "TEN"; line3 = "TO"; line4 = HWORDS[h_idx]; break;
+            case 55: line2 = "FIVE"; line3 = "TO"; line4 = HWORDS[h_idx]; break;
+          }
+          it.print(BW / 2, top_y + 20, id(f_label), S, TextAlign::TOP_CENTER, wd_line.c_str());
+          const int cy = top_y + box_h / 2 - 12;
+          auto *wf = (BW - 2 * m >= 500) ? id(a_56b) : id(f_heading);
+          if (line4.empty()) {
+            it.print(BW / 2, cy - 58, id(f_medium), S, TextAlign::CENTER, line1.c_str());
+            it.print(BW / 2, cy - 8, wf, S, TextAlign::CENTER, fit_text(line2, wf, BW - 2 * m - 36).c_str());
+            it.print(BW / 2, cy + 50, id(f_heading), S, TextAlign::CENTER, line3.c_str());
+          } else {
+            it.print(BW / 2, cy - 82, id(f_medium), S, TextAlign::CENTER, line1.c_str());
+            it.print(BW / 2, cy - 36, wf, S, TextAlign::CENTER, fit_text(line2, wf, BW - 2 * m - 36).c_str());
+            it.print(BW / 2, cy + 16, id(f_heading), S, TextAlign::CENTER, line3.c_str());
+            it.print(BW / 2, cy + 62, wf, S, TextAlign::CENTER, line4.c_str());
+          }
+          // 4 exact minute dots (+1..+4 minutes past the 5-minute mark)
+          const int dot_y = top_y + box_h - 62;
+          for (int di = 0; di < 4; di++) {
+            const int dx = BW / 2 - 36 + di * 24;
+            if (di < rem) it.filled_circle(dx, dot_y, 6, S);
+            else it.circle(dx, dot_y, 6, S);
+          }
+          it.print(BW / 2, top_y + box_h - 20, id(f_medium), S, TextAlign::BOTTOM_CENTER, date_str);
+        } else if (cstyle == 5) {
+          // Dial (Bauhaus 60-Tick Railway Dial + Digital Badge)
+          const int top_y = show_logo_now ? (portrait ? 130 : 112) : 24;
+          const int bot_y = BH - 96;
+          const int cx = BW / 2, cy = (top_y + bot_y) / 2 - 12;
+          const int rad = std::min(BW / 2 - 36, (bot_y - top_y) / 2 - 22);
+          it.circle(cx, cy, rad, S);
+          it.circle(cx, cy, rad - 1, S);
+          for (int i = 0; i < 60; i++) {
+            float a = i * 3.1415926f / 30.0f;
+            bool is_hr = (i % 5 == 0);
+            bool is_card = (i % 15 == 0);
+            int r1 = is_card ? (rad - 20) : (is_hr ? (rad - 14) : (rad - 7));
+            int x1 = cx + (int) (sinf(a) * r1), y1 = cy - (int) (cosf(a) * r1);
+            int x2 = cx + (int) (sinf(a) * (rad - 3)), y2 = cy - (int) (cosf(a) * (rad - 3));
+            it.line(x1, y1, x2, y2, S);
+            if (is_hr) { it.line(x1 + 1, y1, x2 + 1, y2, S); it.line(x1, y1 + 1, x2, y2 + 1, S); }
+            if (is_card) { it.line(x1 - 1, y1, x2 - 1, y2, S); it.line(x1, y1 - 1, x2, y2 - 1, S); }
+          }
+          // Digital badge tucked inside lower half of dial
+          std::string bt = fmt_time(now.hour, now.minute, false);
+          const int bw_p = 84, bh_p = 30;
+          rrect(cx - bw_p / 2, cy + (int) (rad * 0.42f) - bh_p / 2, bw_p, bh_p, 8, S);
+          it.print(cx, cy + (int) (rad * 0.42f), id(f_text_b), W, TextAlign::CENTER, bt.c_str());
+          // Bold bar hands
+          float ha = ((now.hour % 12) + now.minute / 60.0f) * 3.1415926f / 6.0f;
+          float ma = now.minute * 3.1415926f / 30.0f;
+          int hx = cx + (int) (sinf(ha) * (rad * 0.50f)), hy = cy - (int) (cosf(ha) * (rad * 0.50f));
+          int mx = cx + (int) (sinf(ma) * (rad * 0.78f)), my = cy - (int) (cosf(ma) * (rad * 0.78f));
+          for (int d = -3; d <= 3; d++) { it.line(cx + d, cy, hx + d, hy, S); it.line(cx, cy + d, hx, hy + d, S); }
+          for (int d = -2; d <= 2; d++) { it.line(cx + d, cy, mx + d, my, S); it.line(cx, cy + d, mx, my + d, S); }
+          it.filled_circle(cx, cy, 9, S);
+          it.filled_circle(cx, cy, 3, W);
+          it.print(BW / 2, cy + rad + 12, id(f_medium), S, TextAlign::TOP_CENTER, date_str);
         } else {
           // Classic v50 Clock Design
           if (portrait) {
@@ -3180,10 +3310,12 @@ display:
             const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 9) ? id(tz_index) : 0;
 
             row_hdr(0, TR(K::SET_CLK_DESIGN));
+            static const K CLK_KEYS[6] = {K::SET_CLK_CLASSIC, K::SET_CLK_MINIMAL, K::SET_CLK_ANALOG, K::SET_CLK_FLIP, K::SET_CLK_WORDS, K::SET_CLK_DIAL};
+            const int cs_i = ((id(clock_style) % 6) + 6) % 6;
             draw_row_btns(row_y(0) + lbl_h, bh,
-                          {TR(K::SET_CLK_CLASSIC), TR(K::SET_CLK_MINIMAL), TR(K::SET_CLK_ANALOG)},
-                          {id(clock_style) == 0, id(clock_style) == 1, id(clock_style) == 2},
-                          {"clockstyle:0", "clockstyle:1", "clockstyle:2"});
+                          {TR(K::BTN_PREV), TR(CLK_KEYS[cs_i]), TR(K::BTN_NEXT)},
+                          {false, true, false},
+                          {"clockstyle:prev", "clockstyle:next", "clockstyle:next"});
 
             row_hdr(1, TR(K::SET_TIME_FMT));
             draw_row_btns(row_y(1) + lbl_h, bh,
@@ -3262,10 +3394,24 @@ display:
                      fit_text(ota_stat, osf, ota_sw - 16).c_str());
 
             row_hdr(4, TR(K::SET_BAT_WEB));
-            draw_row_btns(row_y(4) + lbl_h, bh,
-                          {id(deep_sleep_enabled) ? TR(K::SET_SLEEP_ON) : TR(K::SET_SLEEP_OFF), TR(K::SET_SLEEP_NOW), TR(K::SET_BATTERY_BTN), TR(K::SET_FILES_AI)},
-                          {id(deep_sleep_enabled), false, false, false},
-                          {"deepsleep:toggle", "deepsleep:now", "page:20", "page:15"});
+            if (portrait) {
+              const int r4y = row_y(4) + lbl_h;
+              const int r4_gap = 8;
+              const int r4h = std::max(34, (y_end - r4y - r4_gap) / 2);
+              draw_row_btns(r4y, r4h,
+                            {id(deep_sleep_enabled) ? TR(K::SET_SLEEP_ON) : TR(K::SET_SLEEP_OFF), TR(K::SET_SLEEP_NOW)},
+                            {id(deep_sleep_enabled), false},
+                            {"deepsleep:toggle", "deepsleep:now"});
+              draw_row_btns(r4y + r4h + r4_gap, r4h,
+                            {TR(K::SET_BATTERY_BTN), TR(K::SET_FILES_AI)},
+                            {false, false},
+                            {"page:20", "page:15"});
+            } else {
+              draw_row_btns(row_y(4) + lbl_h, bh,
+                            {id(deep_sleep_enabled) ? TR(K::SET_SLEEP_ON) : TR(K::SET_SLEEP_OFF), TR(K::SET_SLEEP_NOW), TR(K::SET_BATTERY_BTN), TR(K::SET_FILES_AI)},
+                            {id(deep_sleep_enabled), false, false, false},
+                            {"deepsleep:toggle", "deepsleep:now", "page:20", "page:15"});
+            }
           }
           break;
         }

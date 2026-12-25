@@ -996,7 +996,7 @@ static bool http_(const std::string &url, const std::string &method, const std::
   int n;
   while ((n = esp_http_client_read(c, buf, sizeof(buf))) > 0) {
     resp.append(buf, n);
-    if (resp.size() > 512 * 1024) {
+    if (resp.size() > 1024 * 1024) {
       err = "limit_exceeded";
       break;
     }

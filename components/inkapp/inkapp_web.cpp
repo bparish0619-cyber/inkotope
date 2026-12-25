@@ -182,6 +182,19 @@ small{color:#555}
   </datalist>
   <button id="aiSave" onclick="saveAi()">Save AI Settings</button>
 </div>
+<div class="card" id="calCard">
+  <b>Calendar Feeds (Google &amp; iOS / iCloud)</b> <small id="calStatus"></small>
+  <p class="intro" style="margin-top:4px">Paste your private <code>.ics</code> links here (stored strictly in device NVS flash, never returned to the browser). <code>webcal://</code> links from iPhone/iCloud are converted to <code>https://</code> automatically.</p>
+  <div class="ai-grid">
+    <span>Google Calendar <span id="calOkGoogle" class="badge-no">missing</span></span>
+    <input type="password" id="calUrlGoogle" placeholder="https://calendar.google.com/.../basic.ics" autocomplete="off">
+    <button onclick="clearCal('google')">Clear</button>
+    <span>iOS / iCloud <span id="calOkIcloud" class="badge-no">missing</span></span>
+    <input type="password" id="calUrlIcloud" placeholder="webcal://p01-caldav.icloud.com/..." autocomplete="off">
+    <button onclick="clearCal('icloud')">Clear</button>
+  </div>
+  <button id="calSave" onclick="saveCal()">Save Calendar Links</button>
+</div>
 <div class="card" id="list">…</div>
 </main>
 <script>
@@ -322,7 +335,30 @@ async function clearAiKey(which){
   if(!confirm('Remove saved '+which+' API key from this device?'))return;
   const x={};x['clear_'+which]=true;await saveAi(x);
 }
-go('/');loadTodos();loadAi();
+async function loadCal(){
+  try{
+    const r=await fetch('/files/api/calendar');
+    if(!r.ok)return;
+    const j=await r.json();
+    setKeyBadge('calOkGoogle',!!j.google_url);
+    setKeyBadge('calOkIcloud',!!j.icloud_url);
+  }catch(e){}
+}
+async function saveCal(extra){
+  const body=Object.assign({
+    google_url:$('calUrlGoogle').value.trim(),
+    icloud_url:$('calUrlIcloud').value.trim()
+  },extra||{});
+  const r=await fetch('/files/api/calendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let j;try{j=JSON.parse(await r.text())}catch(e){j={ok:false,msg:'HTTP '+r.status}}
+  $('calStatus').textContent=j.ok?'Saved':'Error: '+j.msg;
+  if(j.ok){$('calUrlGoogle').value='';$('calUrlIcloud').value='';loadCal()}
+}
+async function clearCal(which){
+  if(!confirm('Remove saved '+which+' calendar URL from this device?'))return;
+  const x={};x['clear_'+which]=true;await saveCal(x);
+}
+go('/');loadTodos();loadAi();loadCal();
 </script></body></html>)HTML";
 
 class FileHandler : public AsyncWebHandler {
@@ -455,6 +491,60 @@ class FileHandler : public AsyncWebHandler {
     request->send(200, "application/json", body.c_str());
   }
 
+  void handleCalendar_(AsyncWebServerRequest *request) {
+    InkApp *app = inkapp_current();
+    if (app == nullptr) {
+      this->reply_(request, 503, false, "runtime unavailable");
+      return;
+    }
+    if (request->method() == HTTP_POST) {
+      if (this->upload_.empty() || this->upload_.size() > 4096) {
+        this->upload_.clear();
+        this->reply_(request, 400, false, "invalid JSON payload");
+        return;
+      }
+      JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(this->upload_.data()), this->upload_.size());
+      this->upload_.clear();
+      JsonObject o = doc.as<JsonObject>();
+      if (o.isNull()) {
+        this->reply_(request, 400, false, "could not parse JSON");
+        return;
+      }
+      auto clean_url = [](const std::string &in) -> std::string {
+        std::string r;
+        for (char c : in) {
+          if ((unsigned char) c >= 0x20 && c != ' ' && c != '\t' && c != '\r' && c != '\n' && r.size() < 480)
+            r += c;
+        }
+        if (r.size() >= 9) {
+          std::string lo = r.substr(0, 9);
+          for (char &ch : lo) if (ch >= 'A' && ch <= 'Z') ch = (char) (ch + 32);
+          if (lo == "webcal://") r = "https://" + r.substr(9);
+        }
+        return r;
+      };
+      if (o["clear_google"].as<bool>()) app->pref_set("cal_google_url", "");
+      else if (o["google_url"].is<const char *>()) {
+        std::string u = clean_url(o["google_url"].as<std::string>());
+        if (!u.empty()) app->pref_set("cal_google_url", u);
+      }
+      if (o["clear_icloud"].as<bool>()) app->pref_set("cal_icloud_url", "");
+      else if (o["icloud_url"].is<const char *>()) {
+        std::string u = clean_url(o["icloud_url"].as<std::string>());
+        if (!u.empty()) app->pref_set("cal_icloud_url", u);
+      }
+      this->reply_(request, 200, true, "Calendar links saved");
+      return;
+    }
+    JsonDocument out;
+    out["ok"] = true;
+    out["google_url"] = !app->pref_get("cal_google_url").empty();
+    out["icloud_url"] = !app->pref_get("cal_icloud_url").empty();
+    std::string body;
+    serializeJson(out, body);
+    request->send(200, "application/json", body.c_str());
+  }
+
   void handleRequest(AsyncWebServerRequest *request) override {
     char buf[AsyncWebServerRequest::URL_BUF_SIZE];
     std::string u = request->url_to(buf).str();
@@ -464,6 +554,10 @@ class FileHandler : public AsyncWebHandler {
     }
     if (u == "/files/api/ai") {
       this->handleAi_(request);
+      return;
+    }
+    if (u == "/files/api/calendar") {
+      this->handleCalendar_(request);
       return;
     }
     std::string path = request->arg("path");
