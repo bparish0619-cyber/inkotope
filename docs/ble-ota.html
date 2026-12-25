@@ -250,39 +250,62 @@
           log('Proceeding with upload (notification delayed)...');
         }
 
-        let chunkSize = 180;
+        // Probe largest supported payload (with ESP32 local MTU 517, modern hosts accept up to 495-509 B)
+        const candidates = [495, 244, 180, 20];
+        let candIdx = 0;
+        let chunkSize = candidates[candIdx];
+        const ACK_INTERVAL_BYTES = 16384; // ACK every ~16 KB (was every ~1.4 KB -> 11x fewer round-trip stalls)
         let sent = 0;
-        let batch = 0;
+        let bytesSinceAck = 0;
+        let lastUi = 0;
         while (sent < fwBytes.length) {
           if (aborted) throw new Error('Aborted by user');
           if (devState === 6) throw new Error('Device reported OTA error (see Sticky screen).');
           const end = Math.min(fwBytes.length, sent + chunkSize);
           const slice = fwBytes.subarray(sent, end);
-          try {
-            // Pace writes using write-with-response every 8th chunk so BLE/flash never overflows
-            if (dataChar.writeValueWithoutResponse && (batch % 8 !== 7)) {
-              await dataChar.writeValueWithoutResponse(slice);
-            } else {
-              await dataChar.writeValue(slice);
+          const needAck = (!dataChar.writeValueWithoutResponse) ||
+                          (bytesSinceAck + slice.length >= ACK_INTERVAL_BYTES) ||
+                          (end === fwBytes.length);
+          let wrote = false;
+          for (let retry = 0; retry < 4 && !wrote; retry++) {
+            try {
+              if (needAck) {
+                await dataChar.writeValue(slice);
+                bytesSinceAck = 0;
+              } else {
+                await dataChar.writeValueWithoutResponse(slice);
+                bytesSinceAck += slice.length;
+              }
+              wrote = true;
+            } catch (we) {
+              if (sent === 0 && candIdx + 1 < candidates.length) {
+                candIdx++;
+                chunkSize = candidates[candIdx];
+                log(`MTU probe: stepping down to ${chunkSize}-byte chunks.`);
+                break;
+              }
+              if (retry < 3) {
+                await sleep(15 * (retry + 1));
+                continue;
+              }
+              throw we;
             }
-          } catch (we) {
-            if (sent === 0 && chunkSize > 20) {
-              chunkSize = 20;
-              log('Host negotiated small MTU; falling back to 20-byte chunks.');
-              continue;
-            }
-            throw we;
           }
+          if (!wrote) continue;
           sent = end;
-          batch++;
-          if (batch % 20 === 0 || sent === fwBytes.length) {
+          const now = Date.now();
+          if (now - lastUi >= 250 || sent === fwBytes.length) {
+            lastUi = now;
             const pct = Math.floor(sent * 100 / fwBytes.length);
             $('prog').value = pct;
-            const kbps = ((sent / 1024) / Math.max(0.1, (Date.now() - t0) / 1000)).toFixed(1);
-            $('statusText').textContent = `Sending ${pct}% (${Math.round(sent/1024)} / ${Math.round(fwBytes.length/1024)} KB · ${kbps} KB/s)`;
+            const rate = (sent / 1024) / Math.max(0.1, (now - t0) / 1000);
+            const eta = rate > 0.1 ? Math.ceil(((fwBytes.length - sent) / 1024) / rate) : 0;
+            $('statusText').textContent =
+              `Sending ${pct}% (${Math.round(sent/1024)} / ${Math.round(fwBytes.length/1024)} KB · ${rate.toFixed(1)} KB/s · ~${eta}s left · ${chunkSize}B)`;
           }
         }
-        log('All bytes sent. Waiting for flash & CRC32 verification...');
+        const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+        log(`All bytes sent in ${elapsed}s (chunk ${chunkSize}B). Verifying flash & CRC32...`);
         await ctrlChar.writeValue(new Uint8Array([0x02]));
         log('FINISH sent! Device should verify and reboot automatically.');
       } catch (e) {

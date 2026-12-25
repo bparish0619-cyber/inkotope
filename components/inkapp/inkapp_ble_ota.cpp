@@ -10,6 +10,7 @@
 //   - ble_ota_loop() (main loop) sends throttled GATT status notifications and handles reboot.
 #include "inkapp_ble_ota.h"
 #include "inkapp.h"
+#include "inkapp_wifi.h"
 
 #include <atomic>
 #include <cstring>
@@ -24,10 +25,17 @@
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatts_api.h>
+#include <esp_gatt_common_api.h>
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_system.h>
+#ifdef USE_WIFI
+#include <esp_wifi.h>
+#endif
+#if __has_include(<esp_coex.h>)
+#include <esp_coex.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -308,9 +316,9 @@ static void send_status_if_needed_(bool force) {
   int st = g_state.load();
   int pct = g_pct.load();
   uint32_t now = millis();
-  if (!force && st == g_last_notify_state && pct == g_last_notify_pct && (now - g_last_notify_ms < 1000))
+  if (!force && st == g_last_notify_state && pct == g_last_notify_pct && (now - g_last_notify_ms < 1500))
     return;
-  if (!force && st == g_last_notify_state && (now - g_last_notify_ms < 350))
+  if (!force && st == g_last_notify_state && (now - g_last_notify_ms < 600))
     return;
   g_last_notify_state = st;
   g_last_notify_pct = pct;
@@ -330,17 +338,40 @@ static void ota_writer_task_(void * /*arg*/) {
   const esp_partition_t *ota_part = nullptr;
   bool ota_open = false;
   bool ota_boosted = false;
+  bool wifi_paused = false;
   uint32_t crc = 0xFFFFFFFFu;
   uint32_t expected_crc = 0;
   uint32_t total = 0;
   uint32_t written = 0;
-  uint8_t *chunk = static_cast<uint8_t *>(heap_caps_malloc(4096, MALLOC_CAP_8BIT));
+  const size_t chunk_cap = 16384;
+  uint8_t *chunk = static_cast<uint8_t *>(heap_caps_malloc(chunk_cap, MALLOC_CAP_8BIT));
+  size_t actual_cap = chunk ? chunk_cap : 4096;
+  if (chunk == nullptr)
+    chunk = static_cast<uint8_t *>(heap_caps_malloc(actual_cap, MALLOC_CAP_8BIT));
 
-  auto set_ota_boost = [&](bool on) {
+  auto set_ota_boost = [&](bool on, bool restore_wifi = true) {
     if (on == ota_boosted)
       return;
     ota_boosted = on;
     inkapp_cpu_boost(on);
+#ifdef USE_WIFI
+    if (on) {
+      if (wifi_enabled()) {
+        esp_wifi_stop();
+        wifi_paused = true;
+        ESP_LOGI(TAG, "Paused Wi-Fi for exclusive BLE OTA radio");
+      }
+    } else if (wifi_paused) {
+      wifi_paused = false;
+      if (restore_wifi && wifi_enabled()) {
+        esp_wifi_start();
+        ESP_LOGI(TAG, "Restored Wi-Fi after BLE OTA");
+      }
+    }
+#else
+    (void) restore_wifi;
+    (void) wifi_paused;
+#endif
   };
 
   auto abort_session = [&]() {
@@ -349,7 +380,7 @@ static void ota_writer_task_(void * /*arg*/) {
       ota_open = false;
       ota_handle = 0;
     }
-    set_ota_boost(false);
+    set_ota_boost(false, true);
     ring_clear_();
     g_accept_data.store(false);
     crc = 0xFFFFFFFFu;
@@ -416,7 +447,7 @@ static void ota_writer_task_(void * /*arg*/) {
       esp_err_t e = esp_ota_begin(ota_part, OTA_SIZE_UNKNOWN, &ota_handle);
 #endif
       if (e != ESP_OK) {
-        set_ota_boost(false);
+        set_ota_boost(false, true);
         set_err_(esp_err_to_name(e));
         g_state.store(6);
         ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(e));
@@ -434,13 +465,14 @@ static void ota_writer_task_(void * /*arg*/) {
       g_pct.store(0);
       g_accept_data.store(true);
       g_state.store(3);
-      ESP_LOGI(TAG, "OTA started: %u bytes, crc=0x%08x (ring=%u KB)",
-               (unsigned) total, (unsigned) expected_crc, (unsigned) (g_ring_cap / 1024));
+      ESP_LOGI(TAG, "OTA started: %u bytes, crc=0x%08x (ring=%u KB, drain=%u KB)",
+               (unsigned) total, (unsigned) expected_crc, (unsigned) (g_ring_cap / 1024),
+               (unsigned) (actual_cap / 1024));
     }
 
-    // Drain incoming BLE bytes from PSRAM ring buffer in 4 KB chunks
+    // Drain incoming BLE bytes from PSRAM ring buffer in 16 KB batches
     if (ota_open && chunk != nullptr) {
-      size_t n = ring_pop_(chunk, 4096);
+      size_t n = ring_pop_(chunk, actual_cap);
       if (n > 0) {
         if (written + n > total) {
           abort_session();
@@ -461,8 +493,8 @@ static void ota_writer_task_(void * /*arg*/) {
         g_written_bytes.store(written);
         int pct = total ? (int) ((uint64_t) written * 100 / total) : 0;
         g_pct.store(std::min(100, pct));
-        // Yield briefly after every 4 KB flash write so BLE, Wi-Fi, and WDT stay responsive
-        vTaskDelay(pdMS_TO_TICKS(5));
+        // Short 1-tick yield keeps BLE & WDT responsive without throttling flash throughput
+        vTaskDelay(1);
         continue;
       }
     }
@@ -475,12 +507,12 @@ static void ota_writer_task_(void * /*arg*/) {
         g_cmd_finish = false;
       xSemaphoreGive(g_mtx);
       if (still_has) {
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(1);
         continue;
       }
       g_accept_data.store(false);
       if (!ota_open) {
-        set_ota_boost(false);
+        set_ota_boost(false, true);
         set_err_("No active OTA");
         g_state.store(6);
         continue;
@@ -517,7 +549,8 @@ static void ota_writer_task_(void * /*arg*/) {
         g_state.store(6);
         continue;
       }
-      set_ota_boost(false);
+      // Rebooting in 2.2s, so no need to restart Wi-Fi
+      set_ota_boost(false, false);
       g_pct.store(100);
       g_state.store(5);
       g_reboot_at.store(millis() + 2200);
@@ -526,7 +559,7 @@ static void ota_writer_task_(void * /*arg*/) {
 
     // Idle wait: sleep completely until notified (zero idle wakeups)
     if (!g_active.load() && !ota_open) {
-      set_ota_boost(false);
+      set_ota_boost(false, true);
       free_ring_();
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     } else {
@@ -640,15 +673,21 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
       set_err_("");
       if (g_active.load()) {
         g_state.store(2);
-        // Balanced fast connection interval with generous 10s supervision timeout
-        // so flash erases and Wi-Fi coexistence never drop the link.
+        // Fast connection interval (7.5-15 ms; macOS negotiates 15 ms, Android/Linux down to 7.5 ms)
+        // with generous 10 s supervision timeout so flash writes never drop the link.
         esp_ble_conn_update_params_t p{};
         memcpy(p.bda, param->connect.remote_bda, sizeof(esp_bd_addr_t));
-        p.min_int = 0x0C;  // 15 ms
-        p.max_int = 0x18;  // 30 ms
+        p.min_int = 0x06;  // 7.5 ms
+        p.max_int = 0x0C;  // 15 ms
         p.latency = 0;
         p.timeout = 1000;  // 10 s
         esp_ble_gap_update_conn_params(&p);
+        // Request BLE 2M PHY (doubles raw air rate vs 1M PHY on modern phones and MacBooks)
+        esp_ble_gap_set_preferred_phy(param->connect.remote_bda,
+                                      0,  // honor both TX and RX 2M PHY masks below
+                                      ESP_BLE_GAP_PHY_2M_PREF_MASK,
+                                      ESP_BLE_GAP_PHY_2M_PREF_MASK,
+                                      ESP_BLE_GAP_PHY_OPTIONS_NO_PREF);
       }
       break;
     case ESP_GATTS_DISCONNECT_EVT:
@@ -737,6 +776,10 @@ bool ble_ota_start() {
   g_accept_data.store(false);
   g_active.store(true);
   g_state.store(1);
+  esp_ble_gatt_set_local_mtu(517);
+#if __has_include(<esp_coex.h>) && (defined(CONFIG_SW_COEXIST_ENABLE) || defined(CONFIG_ESP_COEX_SW_COEXIST_ENABLE))
+  esp_coex_preference_set(ESP_COEX_PREFER_BT);
+#endif
   if (!g_app_registered) {
     esp_ble_gatts_register_callback(gatts_cb_);
     esp_ble_gatts_app_register(0x4F);
@@ -745,7 +788,7 @@ bool ble_ota_start() {
     start_adv_();
   }
   wake_ota_task_();
-  ESP_LOGI(TAG, "BLE OTA advertising as Parchment-OTA");
+  ESP_LOGI(TAG, "BLE OTA advertising as Parchment-OTA (MTU 517, 2M PHY)");
   return true;
 #else
   set_err_("GATTS disabled");
@@ -768,6 +811,9 @@ void ble_ota_stop() {
   esp_ble_gap_stop_advertising();
   if (g_connected.load() && g_gatts_if != ESP_GATT_IF_NONE)
     esp_ble_gatts_close(g_gatts_if, g_conn_id);
+#if __has_include(<esp_coex.h>) && (defined(CONFIG_SW_COEXIST_ENABLE) || defined(CONFIG_ESP_COEX_SW_COEXIST_ENABLE))
+  esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
+#endif
   g_state.store(0);
   ESP_LOGI(TAG, "BLE OTA stopped");
 #endif
