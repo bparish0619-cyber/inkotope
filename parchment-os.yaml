@@ -14,6 +14,8 @@ esphome:
   friendly_name: ${friendly_name}
   includes:
     - <esp_sleep.h>
+    - <esp_idf_version.h>
+    - <esp_system.h>
     - <esp_wifi.h>
     - <driver/gpio.h>
     - <driver/rtc_io.h>
@@ -28,6 +30,40 @@ esphome:
     - <esp_gap_ble_api.h>
     - <esp_gattc_api.h>
   on_boot:
+    - priority: 1200
+      then:
+        - lambda: |-
+            // Pre-load PWR_HOLD (GPIO45) and PWR_LOCK (GPIO46) HIGH before releasing
+            // deep-sleep holds so battery power cannot glitch off between boot priorities.
+            gpio_set_level(GPIO_NUM_45, 1);
+            gpio_set_direction(GPIO_NUM_45, GPIO_MODE_OUTPUT);
+            gpio_set_level(GPIO_NUM_46, 1);
+            gpio_set_direction(GPIO_NUM_46, GPIO_MODE_OUTPUT);
+            gpio_hold_dis(GPIO_NUM_45);
+            gpio_hold_dis(GPIO_NUM_46);
+            gpio_hold_dis(GPIO_NUM_10);
+            gpio_hold_dis(GPIO_NUM_8);
+            gpio_hold_dis(GPIO_NUM_42);
+            gpio_hold_dis(GPIO_NUM_41);
+            gpio_hold_dis(GPIO_NUM_21);
+            gpio_deep_sleep_hold_dis();
+            // Return GT911 RST/INT to floating inputs before touch_power_enable (1100)
+            // so GT911 setup() can run its normal reset and I2C address strap.
+            gpio_reset_pin(GPIO_NUM_21);
+            gpio_set_direction(GPIO_NUM_21, GPIO_MODE_INPUT);
+            gpio_pullup_dis(GPIO_NUM_21);
+            gpio_pulldown_dis(GPIO_NUM_21);
+            gpio_reset_pin(GPIO_NUM_41);
+            gpio_set_direction(GPIO_NUM_41, GPIO_MODE_INPUT);
+            gpio_pullup_dis(GPIO_NUM_41);
+            gpio_pulldown_dis(GPIO_NUM_41);
+            // Release RTC mux on all three wake buttons and re-enable digital pull-ups.
+            for (gpio_num_t p : {GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_6}) {
+              rtc_gpio_deinit(p);
+              gpio_set_direction(p, GPIO_MODE_INPUT);
+              gpio_pullup_en(p);
+              gpio_pulldown_dis(p);
+            }
     - priority: 600
       then:
         - output.turn_on: pwr_hold
@@ -37,16 +73,10 @@ esphome:
         - output.turn_on: bsp_sd_enable
         - output.turn_on: sd_cs_high
         - lambda: |-
-            gpio_hold_dis(GPIO_NUM_45);
-            gpio_hold_dis(GPIO_NUM_46);
-            gpio_hold_dis(GPIO_NUM_10);
-            gpio_hold_dis(GPIO_NUM_8);
-            gpio_deep_sleep_hold_dis();
-            rtc_gpio_deinit(GPIO_NUM_4);
-            rtc_gpio_deinit(GPIO_NUM_5);
-            rtc_gpio_deinit(GPIO_NUM_6);
             gpio_set_direction(GPIO_NUM_9, GPIO_MODE_INPUT);
             auto wc = esp_sleep_get_wakeup_cause();
+            uint64_t ext1 = esp_sleep_get_ext1_wakeup_status();
+            ESP_LOGI("sleep", "Wake cause=%d ext1=0x%llx rst=%d", (int) wc, (unsigned long long) ext1, (int) esp_reset_reason());
             if (wc != ESP_SLEEP_WAKEUP_UNDEFINED) {
               id(skip_splash) = true;
               id(timer_wake) = (wc == ESP_SLEEP_WAKEUP_TIMER);
@@ -161,7 +191,6 @@ esphome:
               id(page) = 0;
               // On timer wake, keep a short 25s reachable window until user taps/presses a button
               id(last_action_ms) = millis();
-            id(timer_wake) = false;
               id(draw_screen).execute();
             }
 
@@ -1430,6 +1459,18 @@ script:
           }
           id(imu_set_mode).execute(0);
           id(touch_power_enable).turn_off();
+          // Drive touch rail (GPIO42), TP_RST (GPIO41) and TP_INT (GPIO21) LOW and hold them
+          // so the unpowered GT911 cannot stay latched on or back-power through signal lines.
+          gpio_hold_dis(GPIO_NUM_42);
+          gpio_hold_dis(GPIO_NUM_41);
+          gpio_hold_dis(GPIO_NUM_21);
+          gpio_reset_pin(GPIO_NUM_41);
+          gpio_reset_pin(GPIO_NUM_21);
+          for (gpio_num_t p : {GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_21}) {
+            gpio_set_level(p, 0);
+            gpio_set_direction(p, GPIO_MODE_OUTPUT);
+            gpio_hold_en(p);
+          }
           // Display SPI is idle now: cut SD rail and keep CS low to avoid back-powering during sleep
           id(sd_cs_high).turn_off();
           id(bsp_sd_enable).turn_off();
@@ -1442,16 +1483,34 @@ script:
           gpio_hold_en(GPIO_NUM_45);
           gpio_hold_en(GPIO_NUM_46);
           gpio_deep_sleep_hold_en();
+          // Wait briefly for any pressed button to be released before arming ANY_LOW wake
+          uint32_t rel0 = millis();
+          while ((gpio_get_level(GPIO_NUM_4) == 0 || gpio_get_level(GPIO_NUM_5) == 0 ||
+                  gpio_get_level(GPIO_NUM_6) == 0) && (millis() - rel0) < 2000UL) {
+            delay(20);
+          }
+          uint64_t ext1_mask = 0;
+          for (gpio_num_t p : {GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_6}) {
+            if (gpio_get_level(p) != 0) {
+              ext1_mask |= (1ULL << p);
+            } else {
+              ESP_LOGW("sleep", "Button GPIO%d still LOW; omitting from ext1 wake mask", (int) p);
+            }
+          }
+          if (ext1_mask == 0) {
+            ext1_mask = (1ULL << GPIO_NUM_4) | (1ULL << GPIO_NUM_5) | (1ULL << GPIO_NUM_6);
+          }
           #ifdef CONFIG_IDF_TARGET_ESP32S3
-          rtc_gpio_init(GPIO_NUM_4); rtc_gpio_set_direction(GPIO_NUM_4, RTC_GPIO_MODE_INPUT_ONLY);
-          rtc_gpio_pullup_en(GPIO_NUM_4); rtc_gpio_pulldown_dis(GPIO_NUM_4);
-          rtc_gpio_init(GPIO_NUM_5); rtc_gpio_set_direction(GPIO_NUM_5, RTC_GPIO_MODE_INPUT_ONLY);
-          rtc_gpio_pullup_en(GPIO_NUM_5); rtc_gpio_pulldown_dis(GPIO_NUM_5);
-          rtc_gpio_init(GPIO_NUM_6); rtc_gpio_set_direction(GPIO_NUM_6, RTC_GPIO_MODE_INPUT_ONLY);
-          rtc_gpio_pullup_en(GPIO_NUM_6); rtc_gpio_pulldown_dis(GPIO_NUM_6);
-          #if defined(ESP_EXT1_WAKEUP_ANY_LOW)
-          const uint64_t mask = (1ULL << GPIO_NUM_4) | (1ULL << GPIO_NUM_5) | (1ULL << GPIO_NUM_6);
-          esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+          // Keep RTC_PERIPH powered so internal pull-ups on GPIO4/5/6 stay active in deep sleep
+          esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+          for (gpio_num_t p : {GPIO_NUM_4, GPIO_NUM_5, GPIO_NUM_6}) {
+            rtc_gpio_init(p);
+            rtc_gpio_set_direction(p, RTC_GPIO_MODE_INPUT_ONLY);
+            rtc_gpio_pullup_en(p);
+            rtc_gpio_pulldown_dis(p);
+          }
+          #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 1)
+          esp_sleep_enable_ext1_wakeup(ext1_mask, ESP_EXT1_WAKEUP_ANY_LOW);
           #else
           esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
           #endif
@@ -1459,6 +1518,7 @@ script:
           if (wake_sec > 0) {
             esp_sleep_enable_timer_wakeup((uint64_t) wake_sec * 1000000ULL);
           }
+          ESP_LOGI("sleep", "Entering deep sleep (wake_sec=%d ext1_mask=0x%llx)", wake_sec, (unsigned long long) ext1_mask);
           #ifdef USE_WIFI
           esp_wifi_stop();
           #endif
@@ -1996,7 +2056,7 @@ interval:
               gpio_get_level(GPIO_NUM_9) == 0) {
             const uint32_t idle_limit = id(timer_wake) ? 25000UL : 180000UL;
             if (millis() - id(last_action_ms) >= idle_limit) {
-              id(enter_deep_sleep).execute(id(page) == 21 ? 1800 : 900);
+              id(enter_deep_sleep).execute(id(page) == 21 ? 3600 : 1800);
             }
           }
   - interval: 150ms
