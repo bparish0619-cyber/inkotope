@@ -1,12 +1,13 @@
 # =============================================================================
-# Inkotope - Open Community Firmware for Seeed Studio reTerminal Sticky
+# Parchment OS - E-Ink, Voice AI & Smart Hub Firmware for Seeed Studio reTerminal Sticky
+# Evolved from Inkotope by Atomlabor (MIT License)
 # Based on v50 UI Architecture (Clock, Menu, Bookshelf, Timer/Pomodoro, QR, Quick Bar)
 # English firmware - On-the-fly Standalone <-> Home Assistant switch
 # =============================================================================
 
 substitutions:
-  device_name: inkotope
-  friendly_name: "Inkotope"
+  device_name: parchment-os
+  friendly_name: "Parchment OS"
 
 esphome:
   name: ${device_name}
@@ -126,7 +127,7 @@ esphome:
             id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
-        # Boot splash screen with Inkotope logo (skipped on deep-sleep wake)
+        # Boot splash screen with Parchment OS logo (skipped on deep-sleep wake)
         - if:
             condition: {lambda: 'return !id(skip_splash);'}
             then:
@@ -277,7 +278,7 @@ wifi:
   output_power: 20dB
   fast_connect: false
   ap:
-    ssid: "Inkotope-Setup"
+    ssid: "Parchment-Setup"
 
 captive_portal:
 
@@ -286,12 +287,12 @@ http_request:
   timeout: 20s
 
 image:
-  - file: "assets/Inkotope_OS.jpg"
-    id: inkotope_logo
+  - file: "assets/Parchment_OS.jpg"
+    id: parchment_logo
     resize: 720x180
     type: BINARY
-  - file: "assets/Inkotope_OS.jpg"
-    id: inkotope_logo_small
+  - file: "assets/Parchment_OS.jpg"
+    id: parchment_logo_small
     resize: 440x110
     type: BINARY
 
@@ -749,7 +750,7 @@ button:
 
 qr_code:
   - id: qr_files
-    value: "http://inkotope.local/files"
+    value: "http://parchment-os.local/files"
     ecc: LOW
 
 binary_sensor:
@@ -2160,8 +2161,8 @@ display:
 
       // 1. Boot splash screen
       if (id(boot_splash)) {
-        const int iw = id(inkotope_logo).get_width(), ih = id(inkotope_logo).get_height();
-        it.image((BW - iw) / 2, (BH - ih) / 2, id(inkotope_logo), W, S);
+        const int iw = id(parchment_logo).get_width(), ih = id(parchment_logo).get_height();
+        it.image((BW - iw) / 2, (BH - ih) / 2, id(parchment_logo), W, S);
         return;
       }
 
@@ -2309,7 +2310,7 @@ display:
         const int ns = id(night_style);
         if (ns == 0) {
           const int max_w = portrait ? std::min(380, BW - 2 * m - 16) : std::min(720, BW - 2 * m);
-          auto *limg = portrait ? id(inkotope_logo_small) : id(inkotope_logo);
+          auto *limg = portrait ? id(parchment_logo_small) : id(parchment_logo);
           const int iw = limg->get_width(), ih = limg->get_height();
           if (iw > 0 && ih > 0) {
             if (iw <= max_w) {
@@ -2353,8 +2354,8 @@ display:
         zone(0, 0, BW, BH, "page:1");
         const bool show_logo_now = id(show_logo);
         if (show_logo_now) {
-          const int lw = id(inkotope_logo_small).get_width();
-          it.image((BW - lw) / 2, portrait ? 14 : 6, id(inkotope_logo_small), W, S);
+          const int lw = id(parchment_logo_small).get_width();
+          it.image((BW - lw) / 2, portrait ? 14 : 6, id(parchment_logo_small), W, S);
         }
         if (id(touch_locked)) {
           it.print(BW - 12, 10, id(i_small), S, TextAlign::TOP_RIGHT, "\U000F033E");
@@ -2530,7 +2531,7 @@ display:
       }
 
       // ---------- Top Header Bar (auto-fit title so it never overlaps clock/battery/lock) ----------
-      const char *title = "Inkotope";
+      const char *title = "Parchment OS";
       switch (sn) {
         case 1: title = "Menu"; break;
         case 7: title = "Music"; break;
@@ -2538,7 +2539,7 @@ display:
         case 14: title = "Apps"; break;
         case 15: title = "Files via Wi-Fi"; break;
         case 16: title = "Settings"; break;
-        case 17: title = "Inkotope OS · Guide"; break;
+        case 17: title = "Parchment OS · Guide"; break;
         case 18: title = "Bluetooth Devices"; break;
       }
       const int hdr_h = portrait ? 80 : 64;
@@ -2930,7 +2931,7 @@ display:
             it.print(BW / 2, top + 80, id(f_heading), S, TextAlign::TOP_CENTER, "No Wi-Fi");
             break;
           }
-          const std::string url = "http://inkotope.local/files";
+          const std::string url = "http://parchment-os.local/files";
           id(qr_files).set_value(url);
           const int qs = portrait ? 9 : 7;
           // Accurate QR module count (ECC LOW: <=32 chars = 25 modules, <=53 = 29, else 33)
@@ -3174,11 +3175,11 @@ display:
           const int text_w_max = BW - 2 * m - 36;
           int ty = top + 18;
 
-          // Place small logo + atomlabor.de cleanly at the bottom-right INSIDE the card
+          // Place small logo + Parchment OS label cleanly at the bottom-right INSIDE the card
           const int mini_w = 132, mini_h = 33;
           const int lbx = BW - m - mini_w - 16;
           const int lby = top + card_h - mini_h - 24;
-          const int iw = id(inkotope_logo_small).get_width(), ih = id(inkotope_logo_small).get_height();
+          const int iw = id(parchment_logo_small).get_width(), ih = id(parchment_logo_small).get_height();
           if (iw > 0 && ih > 0) {
             const float sk = std::min((float) mini_w / iw, (float) mini_h / ih);
             const int dw = std::max(1, (int) (iw * sk)), dh = std::max(1, (int) (ih * sk));
@@ -3186,14 +3187,14 @@ display:
               const int sy = std::min(ih - 1, (int) (yy / sk));
               for (int xx = 0; xx < dw; xx++) {
                 const int sx = std::min(iw - 1, (int) (xx / sk));
-                Color c = id(inkotope_logo_small).get_pixel(sx, sy, COLOR_ON, COLOR_OFF);
+                Color c = id(parchment_logo_small).get_pixel(sx, sy, COLOR_ON, COLOR_OFF);
                 if (c.r < 128 || c.g < 128 || c.b < 128) {
                   it.draw_pixel_at(lbx + xx, lby + yy, S);
                 }
               }
             }
           }
-          it.print(BW - m - 16, lby + mini_h + 2, id(a_11), S, TextAlign::TOP_RIGHT, "atomlabor.de");
+          it.print(BW - m - 16, lby + mini_h + 2, id(a_11), S, TextAlign::TOP_RIGHT, "parchment-os");
 
           const int lh = 23;
           const int pg = 6;
@@ -3208,7 +3209,7 @@ display:
             ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "2. Settings: General", 32) + 8;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Mode: Standalone (solo) or Home Assistant.", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Orientation: Auto On/Off, Flip 180°, or Calibrate.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Logo: Show or hide Inkotope logo on Clock.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Logo: Show or hide Parchment OS logo on Clock.", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Ghosting Guard: Auto full clean every 12 draws, Partial only, or Clean Now.", lh) + pg;
             draw_wrap(text_x, ty, text_w_max, id(f_text), "• Help & Setup: Files QR, this Guide, or Setup wizard.", lh);
           } else if (p == 2) {
@@ -3222,7 +3223,7 @@ display:
             ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "4. Settings: Wireless & Battery", 32) + 8;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi: Power Save (default, sleeps between beacons, auto-boosts on transfers) vs Max Power.", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Bluetooth: Off by default. Turn on only to pair a BLE keyboard (Devices ›).", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA: Starts 'Inkotope-OTA' for wireless updates via ble-ota.html.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA: Starts 'Parchment-OTA' for wireless updates via ble-ota.html.", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Auto Sleep: Sleeps after 5m idle, wakes every 15m (or on OK/Up/Down).", lh) + pg;
             draw_wrap(text_x, ty, text_w_max, id(f_text), "• Sleep Now: Immediate deep sleep until a button press.", lh);
           } else if (p == 4) {
@@ -3233,20 +3234,20 @@ display:
             draw_wrap(text_x, ty, text_w_max, id(f_text), "• Tip: Pair a BLE keyboard in Wireless -> Devices ›.", lh);
           } else if (p == 5) {
             ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "6. Files, HA & Updates", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Files & AI setup: http://inkotope.local/files", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi OTA update: http://inkotope.local/ (.ota.bin)", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Files & AI setup: http://parchment-os.local/files", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi OTA update: http://parchment-os.local/ (.ota.bin)", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA update: Wireless -> Start BLE OTA + ble-ota.html", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_label), "INKOTOPE OS · atomlabor.de", 22);
+            draw_wrap(text_x, ty, text_w_max, id(f_label), "PARCHMENT OS · based on Inkotope", 22);
           } else if (p == 6) {
             ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "7. Dashboard (dashboard.json) & AI", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 1. Grab /dashboard.json via browser (inkotope.local/files) as template.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 1. Grab /dashboard.json via browser (parchment-os.local/files) as template.", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 2. Ask an AI (e.g. Gemini/Claude): 'Adapt this dashboard.json for my rooms, sensors & widgets.'", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 3. Upload the updated JSON back to SD card - instant update, no coding needed!", lh);
           } else {
             ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "8. Open Source Licenses", 32) + 8;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Licenses: MIT License & Apache-2.0", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Built on: ESPHome, Lua & OSS libs", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Project & info: https://atomlabor.de", lh);
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Original base: Inkotope by atomlabor.de (MIT)", lh);
           }
           const int by_t = y_end - 44;
           it.print(m, by_t + 12, id(f_label), S, ("Section " + to_string(p + 1) + "/8").c_str());

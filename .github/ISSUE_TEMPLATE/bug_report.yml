@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a crash, UI glitch, Wi-Fi/BLE issue, or unexpected behavior on Parchment OS.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: Found in the Web Installer manifest or GitHub release tag (e.g. 2.0.0 or 2.0.0+abc1234).
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: How did you flash this version?
+      options:
+        - USB-C Web Installer (Erase unchecked)
+        - USB-C Web Installer (Erase checked)
+        - Bluetooth OTA (ble-ota.html)
+        - Wi-Fi OTA (parchment-os.local)
+        - Local esphome compile/upload
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings -> ...
+        2. Tap ...
+        3. Observe ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Serial logs / screenshots (optional)
+      description: Paste any relevant ESPHome serial logs or drag-and-drop a photo. Never include API keys or Wi-Fi passwords!

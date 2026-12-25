@@ -1,4 +1,4 @@
--- Inkotope v1.3 - Smart Home Dashboard, Music (with Cover), Calendar & Weather, Blinds, Bus & Details
+-- Parchment OS v2.0 - Smart Home Dashboard, Music (with Cover), Calendar & Weather, Blinds, Bus & Details
 -- v50 UI Quality - English - License: MIT
 
 local C
@@ -27,9 +27,9 @@ local gal_files, gal_idx, gal_layer, gal_loaded = {}, 1, nil, ""
 local gal_scanned, gal_loading, gal_err = false, false, false
 
 local STR = {
-  setup_title = "Inkotope Setup",
+  setup_title = "Parchment OS Setup",
   done_btn    = "Finish ›",
-  welcome_h   = "Welcome to Inkotope",
+  welcome_h   = "Welcome to Parchment OS",
   welcome_b   = "Start right away in standalone mode, or connect Wi-Fi and Home Assistant.",
   solo_btn    = "Start Standalone",
   ha_btn      = "Connect Home Assistant ›",
@@ -401,10 +401,10 @@ local function fetch_cover_if_needed()
           C:after(300, function() save_and_decode(tries + 1) end)
           return
         end
-        local ok = C.sd:write("/.inkotope_cover", body)
+        local ok = C.sd:write("/.parchment_cover", body)
         if ok then
           local cs = (H > W) and 380 or 370
-          local lyr = C.sd:image("/.inkotope_cover", cs, cs)
+          local lyr = C.sd:image("/.parchment_cover", cs, cs)
           if lyr then
             if cover_layer then cover_layer:release() end
             cover_layer = lyr
@@ -508,7 +508,7 @@ local function draw_setup(g)
     local has_sd = C.sd:available()
     local has_json = has_sd and C.sd:exists("/dashboard.json")
     g:text(m, 84, W - 2 * m, 36, T("sd_h"), { font = F(26, true) })
-    g:text(m, 130, W - 2 * m, 110, has_json and "/dashboard.json ready!" or "Upload /dashboard.json via http://inkotope.local/files", { font = F(20), wrap = true })
+    g:text(m, 130, W - 2 * m, 110, has_json and "/dashboard.json ready!" or "Upload /dashboard.json via http://parchment-os.local/files", { font = F(20), wrap = true })
     btn(g, m, by, bw, 60, T("done_btn"), function() C:quit() end, true)
   end
 end

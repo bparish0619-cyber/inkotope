@@ -1,0 +1,16 @@
+name: Feature Request / Lua App Idea
+description: Suggest a new feature, power optimization, AI provider option, or Lua app for Parchment OS.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Describe your idea
+      description: What problem does this solve or what would you like Parchment OS to do?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or mockups (optional)
+      description: Links, sketches, Home Assistant entities, or references to similar features.

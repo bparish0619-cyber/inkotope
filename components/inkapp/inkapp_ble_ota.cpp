@@ -1,5 +1,5 @@
-// BLE OTA firmware update server (Bluedroid GATTS) for Inkotope (reTerminal Sticky).
-// Coexists with the existing BLE HID GATT client: advertised as "Inkotope-OTA" only when
+// BLE OTA firmware update server (Bluedroid GATTS) for Parchment OS (reTerminal Sticky).
+// Coexists with the existing BLE HID GATT client: advertised as "Parchment-OTA" only when
 // explicitly enabled from Settings -> Wireless.
 //
 // Threading model (prevents BTC_TASK stack overflow & flash-erase BLE disconnects):
@@ -272,8 +272,8 @@ static esp_ble_adv_params_t g_adv_params = {
 
 // Raw adv data: Flags (3 bytes) + Complete 128-bit Service UUID (18 bytes) = 21 bytes
 static uint8_t g_adv_raw[21];
-// Raw scan response: Complete Local Name "Inkotope-OTA" (14 bytes)
-static const uint8_t g_scan_rsp_raw[14] = {13,  0x09, 'I', 'n', 'k', 'o', 't', 'o', 'p', 'e', '-', 'O', 'T', 'A'};
+// Raw scan response: Complete Local Name "Parchment-OTA" (15 bytes)
+static const uint8_t g_scan_rsp_raw[15] = {14, 0x09, 'P', 'a', 'r', 'c', 'h', 'm', 'e', 'n', 't', '-', 'O', 'T', 'A'};
 
 static void build_adv_raw_() {
   g_adv_raw[0] = 2;
@@ -616,7 +616,7 @@ static void gatts_cb_(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_bl
   if (event == ESP_GATTS_REG_EVT) {
     if (param->reg.status == ESP_GATT_OK && param->reg.app_id == 0x4F) {
       g_gatts_if = gatts_if;
-      esp_ble_gap_set_device_name("Inkotope-OTA");
+      esp_ble_gap_set_device_name("Parchment-OTA");
       esp_ble_gatts_create_attr_tab(g_gatt_db, gatts_if, IDX_COUNT, 0);
     }
     return;
@@ -745,7 +745,7 @@ bool ble_ota_start() {
     start_adv_();
   }
   wake_ota_task_();
-  ESP_LOGI(TAG, "BLE OTA advertising as Inkotope-OTA");
+  ESP_LOGI(TAG, "BLE OTA advertising as Parchment-OTA");
   return true;
 #else
   set_err_("GATTS disabled");
@@ -796,7 +796,7 @@ std::string ble_ota_status_text() {
   char buf[64];
   switch (st) {
     case 0: return "Off";
-    case 1: return "Ready: Inkotope-OTA";
+    case 1: return "Ready: Parchment-OTA";
     case 2: return "Connected · Ready";
     case 3:
       snprintf(buf, sizeof(buf), "Uploading %d%% (%u/%u KB)", g_pct.load(),

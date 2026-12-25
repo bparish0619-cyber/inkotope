@@ -1,4 +1,4 @@
-// Voice note recorder (PDM microphone) + AI transcription & summary for Inkotope.
+// Voice note recorder (PDM microphone) + AI transcription & summary for Parchment OS.
 // Hardware: Seeed Studio reTerminal Sticky (ESP32-S3)
 //   Mic power enable: GPIO38 (active HIGH)
 //   PDM CLK:          GPIO19
@@ -437,7 +437,7 @@ static std::string extract_api_err_(const PsString &resp, int status) {
 
 static bool openai_transcribe_(const std::string &key, const std::string &stt_model, const uint8_t *wav, size_t wav_len,
                                std::string &transcript, std::string &err) {
-  const std::string boundary = "----InkotopeBoundary9f3a";
+  const std::string boundary = "----ParchmentBoundary9f3a";
   std::string head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + stt_model +
                      "\r\n--" + boundary +
                      "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n"

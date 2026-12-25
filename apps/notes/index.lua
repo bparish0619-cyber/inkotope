@@ -616,7 +616,7 @@ local function draw_voice(g, W, H)
   elseif voice_provider == "claude" and not (has_key("openai") or has_key("gemini")) then
     status_line = "Claude needs an OpenAI or Gemini key for audio transcription (tap AI Setup)."
   elseif not has_key(voice_provider) then
-    status_line = prov_label(voice_provider) .. " key missing. Tap AI Setup or open http://inkotope.local/files."
+    status_line = prov_label(voice_provider) .. " key missing. Tap AI Setup or open http://parchment-os.local/files."
   elseif (st.bytes or 0) > 44 then
     status_line = string.format("Recorded %.1f KB. Tap Transcribe or Record again.", (st.bytes or 0) / 1024)
   else
@@ -704,7 +704,7 @@ local function draw_ai_cfg(g, W, H)
     y = y + rh + 10
   end
 
-  local note = "Keys stay strictly in device flash (NVS). Easier paste: http://inkotope.local/files\n" ..
+  local note = "Keys stay strictly in device flash (NVS). Easier paste: http://parchment-os.local/files\n" ..
                "Note: Claude does not accept raw audio; Claude mode transcribes first using your OpenAI or Gemini key, then summarizes with Claude."
   g:text(m + 4, y + 4, W - 2 * m - 8, H - y - 16, note, { font = C.fonts:size(17), wrap = true })
   if voice_msg ~= "" then

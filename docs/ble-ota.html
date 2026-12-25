@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Inkotope - Bluetooth OTA Updater</title>
+  <title>Parchment OS — Bluetooth OTA Updater</title>
   <style>
     body {
       font-family: 'Lexend', system-ui, -apple-system, sans-serif;
@@ -53,14 +53,14 @@
 </head>
 <body>
   <p><a href="./">&larr; Back to USB Web Installer</a></p>
-  <h1>Inkotope Bluetooth OTA</h1>
+  <h1>Parchment OS Bluetooth OTA</h1>
   <p class="muted">Update your reTerminal Sticky wirelessly over Web Bluetooth (Chrome or Edge on desktop/Android; iOS Safari does not support Web Bluetooth).</p>
 
   <div class="card">
     <h2>1. Enable BLE OTA on the Sticky</h2>
-    <p>Open <b>Settings &rarr; Wireless</b> on the Sticky and tap <b>Start BLE OTA</b>. The device will advertise as <code>Inkotope-OTA</code>.</p>
+    <p>Open <b>Settings &rarr; Wireless</b> on the Sticky and tap <b>Start BLE OTA</b>. The device will advertise as <code>Parchment-OTA</code> (or <code>Inkotope-OTA</code> on older builds).</p>
     <div class="row">
-      <button id="btnConnect">Connect to Inkotope-OTA</button>
+      <button id="btnConnect">Connect to Sticky</button>
       <button id="btnDisconnect" class="secondary" disabled>Disconnect</button>
       <span id="connState" class="muted">Not connected</span>
     </div>
@@ -68,7 +68,7 @@
 
   <div class="card">
     <h2>2. Choose Firmware (<code>.ota.bin</code>)</h2>
-    <p class="muted">Use the latest published OTA build or pick a local <code>inkotope.ota.bin</code> file. Do <b>not</b> select the factory image.</p>
+    <p class="muted">Use the latest published OTA build or pick a local <code>parchment-os.ota.bin</code> file. Do <b>not</b> select the factory image.</p>
     <div class="row">
       <button id="btnLatest" class="secondary">Fetch Latest Build</button>
       <input type="file" id="fileInput" accept=".bin">
@@ -153,9 +153,9 @@
         return;
       }
       try {
-        log('Requesting Inkotope-OTA device...');
+        log('Requesting Parchment-OTA / Inkotope-OTA device...');
         const picked = await navigator.bluetooth.requestDevice({
-          filters: [{ name: 'Inkotope-OTA' }, { services: [SVC_UUID] }],
+          filters: [{ name: 'Parchment-OTA' }, { name: 'Inkotope-OTA' }, { services: [SVC_UUID] }],
           optionalServices: [SVC_UUID],
         });
         if (device) {
@@ -172,7 +172,7 @@
         await statChar.startNotifications();
         statChar.removeEventListener('characteristicvaluechanged', onStatus);
         statChar.addEventListener('characteristicvaluechanged', onStatus);
-        $('connState').textContent = `Connected to ${device.name || 'Inkotope-OTA'}`;
+        $('connState').textContent = `Connected to ${device.name || 'Parchment-OTA'}`;
         devState = 2;
         log('Connected and ready.');
       } catch (e) {
@@ -201,10 +201,10 @@
 
     $('btnLatest').onclick = async () => {
       try {
-        log('Fetching ./firmware/inkotope.ota.bin...');
-        const r = await fetch('./firmware/inkotope.ota.bin');
+        log('Fetching ./firmware/parchment-os.ota.bin...');
+        const r = await fetch('./firmware/parchment-os.ota.bin');
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        loadFirmware(await r.arrayBuffer(), 'latest inkotope.ota.bin');
+        loadFirmware(await r.arrayBuffer(), 'latest parchment-os.ota.bin');
       } catch (e) {
         log('Failed to fetch latest OTA build: ' + e.message);
       }

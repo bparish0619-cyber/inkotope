@@ -1,4 +1,4 @@
-// Home Assistant REST & Template API for Inkotope:
+// Home Assistant REST & Template API for Parchment OS:
 // Fetches states via /api/template and runs actions via /api/services asynchronously in a worker task.
 // URL and long-lived access token are stored in device NVS, never compiled into the firmware.
 #include "inkapp.h"
@@ -134,7 +134,7 @@ static void worker_(void *) {
       int status = 0;
       PsString resp;
       std::string err;
-      std::string hdr = "Authorization: Bearer " + token + "\nContent-Type: application/json\nUser-Agent: Inkotope/1.1";
+      std::string hdr = "Authorization: Bearer " + token + "\nContent-Type: application/json\nUser-Agent: ParchmentOS/2.0";
       http_request(url + j.path, "POST", j.body, hdr, 12000, status, resp, err);
       std::lock_guard<std::mutex> lk(g_mx);
       if (j.kind == 2) {

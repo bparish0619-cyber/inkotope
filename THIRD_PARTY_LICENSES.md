@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-Inkotope includes and builds upon the following open-source projects:
+Parchment OS is evolved from **Inkotope** by Atomlabor (https://github.com/atomlabor/inkotope, MIT License) and includes and builds upon the following open-source projects:
 
 - **ESPHome** - MIT License (Runtime) / GPLv3 (Build Tools) - https://esphome.io
 - **ESP-IDF** - Apache License 2.0 - https://github.com/espressif/esp-idf

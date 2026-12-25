@@ -1,4 +1,4 @@
--- InkApp Runtime Layer for Inkotope (Seeed Studio reTerminal Sticky)
+-- InkApp Runtime Layer for Parchment OS (Seeed Studio reTerminal Sticky)
 -- Provides ctx, g, fonts, JSON, i18n, and require on top of firmware primitives (__sys).
 local sys = __sys
 __sys = nil
@@ -546,7 +546,7 @@ end
 
 ctx.device = {
   model = "reterminal_sticky",
-  name = "Inkotope",
+  name = "Parchment OS",
   battery = function() return sys.battery() end,
   radios = function() return { wifi_on = true, wifi_connected = sys.wifi(), bluetooth_on = false } end,
   keep_awake = function() return true end,

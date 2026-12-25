@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: USB-C Web Installer
+    url: https://bparish0619-cyber.github.io/parchment-os/
+    about: Flash the latest Parchment OS build directly from Chrome or Edge.
+  - name: Wireless Bluetooth OTA Updater
+    url: https://bparish0619-cyber.github.io/parchment-os/ble-ota.html
+    about: Update an existing Parchment OS or Inkotope Sticky over Web Bluetooth.

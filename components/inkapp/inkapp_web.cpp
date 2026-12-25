@@ -29,7 +29,7 @@ namespace inkapp {
 static const char *const TAG = "inkapp.web";
 
 static const char PAGE[] = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Inkotope · Files</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Parchment OS · Files</title>
 <style>
 body{font:16px/1.45 system-ui,-apple-system,sans-serif;margin:0;background:#f4f4f2;color:#111}
 header{background:#111;color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -80,7 +80,7 @@ progress{width:100%;height:14px}
 small{color:#555}
 </style></head><body>
 <header>
-  <div class="mark"><span class="badge">INKOTOPE</span><span>Files on the SD card</span></div>
+  <div class="mark"><span class="badge">PARCHMENT OS</span><span>Files on the SD card</span></div>
   <span class="sub">reTerminal Sticky</span>
 </header>
 <main>
