@@ -113,11 +113,30 @@ jobs:
           name: parchment-os-firmware
           path: out
 
+      - name: Verify factory and OTA binaries & generate checksums
+        run: |
+          for f in out/parchment-os.factory.bin out/parchment-os.ota.bin; do
+            if [ ! -s "$f" ]; then
+              echo "ERROR: missing or empty release binary: $f" >&2
+              exit 1
+            fi
+            SZ="$(wc -c < "$f")"
+            if [ "$SZ" -lt 100000 ]; then
+              echo "ERROR: suspiciously small binary ($SZ bytes): $f" >&2
+              exit 1
+            fi
+            echo "Verified $f ($SZ bytes)"
+          done
+          (cd out && sha256sum parchment-os.factory.bin parchment-os.ota.bin > SHA256SUMS.txt)
+          cat out/SHA256SUMS.txt
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           name: Parchment OS ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             out/parchment-os.factory.bin
             out/parchment-os.ota.bin
+            out/SHA256SUMS.txt

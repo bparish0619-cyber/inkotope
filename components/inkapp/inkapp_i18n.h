@@ -220,6 +220,24 @@ enum Key {
   GD_H6, GD_B6A, GD_B6B, GD_B6C,
   GD_H7, GD_B7A, GD_B7B, GD_B7C,
   GD_H8, GD_B8A, GD_B8B, GD_B8C,
+  // Battery & Power page
+  HDR_BATTERY,
+  SET_BATTERY_BTN,
+  BAT_DISCHARGING,
+  BAT_CHARGING,
+  BAT_USB_PWR,
+  BAT_FULL,
+  BAT_UNAVAIL,
+  BAT_LIVE_DRAW,
+  BAT_EST_LIFE,
+  BAT_EST_FULL,
+  BAT_AVG_LBL,
+  BAT_VOLTAGE,
+  BAT_TEMP_PWR,
+  BAT_CELL_CAP,
+  BAT_REFRESH,
+  BAT_MEASURING,
+  BAT_NOTE,
   KEY_COUNT
 };
 
@@ -427,6 +445,24 @@ inline const char *tr(int lang, Key k) {
       /* GD_B8A */ {"• Licenses: MIT License & Apache-2.0", "• Licencias: MIT y Apache-2.0", "• Licences : MIT & Apache-2.0", "• Lizenzen: MIT & Apache-2.0", "• ライセンス：MIT / Apache-2.0", "• 许可证：MIT 与 Apache-2.0"},
       /* GD_B8B */ {"• Built on: ESPHome, Lua 5.4 & OSS libraries", "• Base: ESPHome, Lua 5.4 y libs OSS", "• Basé sur : ESPHome, Lua 5.4 & libs OSS", "• Basis: ESPHome, Lua 5.4 & OSS-Libs", "• 構成：ESPHome・Lua 5.4・OSS", "• 基于：ESPHome、Lua 5.4 与开源库"},
       /* GD_B8C */ {"• Original base: Inkotope by atomlabor.de (MIT)", "• Base original: Inkotope de atomlabor.de (MIT)", "• Base originale : Inkotope / atomlabor.de (MIT)", "• Ursprung: Inkotope von atomlabor.de (MIT)", "• 原作：Inkotope (atomlabor.de / MIT)", "• 原作：atomlabor.de Inkotope (MIT)"},
+      // Battery & Power page
+      /* HDR_BATTERY */     {"Battery & Power", "Batería y energía", "Batterie & énergie", "Akku & Energie", "バッテリーと電力", "电池与功耗"},
+      /* SET_BATTERY_BTN */ {"Battery ›", "Batería ›", "Batterie ›", "Akku ›", "バッテリー ›", "电池 ›"},
+      /* BAT_DISCHARGING */ {"Discharging", "Descargando", "Décharge", "Entlädt", "放電中", "放电中"},
+      /* BAT_CHARGING */    {"Charging (USB)", "Cargando (USB)", "Charge (USB)", "Lädt (USB)", "充電中 (USB)", "充电中 (USB)"},
+      /* BAT_USB_PWR */     {"USB Power", "Energía USB", "Alim. USB", "USB-Strom", "USB 給電", "USB 供电"},
+      /* BAT_FULL */        {"Full", "Llena", "Pleine", "Voll", "満充電", "已充满"},
+      /* BAT_UNAVAIL */     {"Gauge unavailable", "Sin lectura", "Capteur indispo.", "Sensor nicht bereit", "ゲージ読取不可", "电量计不可用"},
+      /* BAT_LIVE_DRAW */   {"LIVE DRAW", "CONSUMO ACTUAL", "CONSOMMATION", "AKT. VERBRAUCH", "現在の消費電力", "实时功耗"},
+      /* BAT_EST_LIFE */    {"EST. RUNTIME", "AUTONOMÍA EST.", "AUTONOMIE EST.", "GESCH. LAUFZEIT", "推定残り時間", "预计续航"},
+      /* BAT_EST_FULL */    {"EST. TO FULL", "TIEMPO A 100%", "TEMPS CHARGE", "ZEIT BIS VOLL", "満充電まで", "预计充满"},
+      /* BAT_AVG_LBL */     {"Avg", "Prom", "Moy", "Ø", "平均", "平均"},
+      /* BAT_VOLTAGE */     {"VOLTAGE", "VOLTAJE", "TENSION", "SPANNUNG", "電圧", "电压"},
+      /* BAT_TEMP_PWR */    {"TEMP & MODE", "TEMP. Y MODO", "TEMP. & MODE", "TEMP & MODUS", "温度と動作", "温度与模式"},
+      /* BAT_CELL_CAP */    {"750 mAh LiPo", "LiPo 750 mAh", "LiPo 750 mAh", "750 mAh LiPo", "750 mAh LiPo", "750 mAh 锂电"},
+      /* BAT_REFRESH */     {"Refresh", "Actualizar", "Actualiser", "Aktualis.", "更新", "刷新"},
+      /* BAT_MEASURING */   {"Measuring...", "Midiendo...", "Mesure...", "Messe...", "計測中...", "测量中..."},
+      /* BAT_NOTE */        {"BQ27220 (100 mOhm shunt) · 750 mAh cell estimate", "BQ27220 (shunt 100 mOhm) · estimado en 750 mAh", "BQ27220 (shunt 100 mOhm) · est. sur 750 mAh", "BQ27220 (100 mOhm Shunt) · 750 mAh Schätzung", "BQ27220 (100 mOhm)・750 mAh 基準推定", "BQ27220 (100 mOhm 分流) · 基于 750 mAh 估算"},
   };
   int l = (lang >= 0 && lang < LANG_COUNT) ? lang : 0;
   return T[k][l];
