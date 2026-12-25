@@ -21,6 +21,8 @@ esphome:
     - <driver/rtc_io.h>
     - <esp_http_server.h>
     - <cstdio>
+    - <ctime>
+    - <sys/time.h>
     - <cmath>
     - <algorithm>
     - <sys/stat.h>
@@ -83,6 +85,10 @@ esphome:
             }
         - pcf8563.read_time:
         - lambda: |-
+            if (time(nullptr) >= 1704067200) {
+              id(time_source) = 1;
+              ESP_LOGI("time", "Loaded valid epoch %lld from PCF8563 RTC", (long long) time(nullptr));
+            }
             id(apps).set_redraw_callback([](bool full) -> bool {
               if (id(boot_splash) || id(page) != 30) return true;
               if (id(epaper_display).is_updating() || id(draw_screen).is_running()) return false;
@@ -128,6 +134,9 @@ esphome:
             id(apps).pref_set("ble_hid", "0");
             id(apps).set_battery_callback([]() -> float {
               return id(battery_level).has_state() ? id(battery_level).state : NAN;
+            });
+            id(apps).set_time_callback([]() {
+              id(web_time_pending) = true;
             });
     - priority: -100
       then:
@@ -367,6 +376,14 @@ globals:
   - {id: clock_style, type: int, restore_value: true, initial_value: "0"}
   - {id: clock_12h, type: bool, restore_value: true, initial_value: "true"}
   - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0..8 US/UTC/CET (legacy), 9..17 AT/BRT/GMT/EET/IST/CST+8/JST/AEST/NZST
+  - {id: time_source, type: int, restore_value: false, initial_value: "0"}  # 0=unset, 1=RTC, 2=NTP, 3=manual
+  - {id: web_time_pending, type: bool, restore_value: false, initial_value: "false"}
+  - {id: set_t_year, type: int, restore_value: false, initial_value: "2026"}
+  - {id: set_t_month, type: int, restore_value: false, initial_value: "12"}
+  - {id: set_t_day, type: int, restore_value: false, initial_value: "25"}
+  - {id: set_t_hour, type: int, restore_value: false, initial_value: "12"}
+  - {id: set_t_min, type: int, restore_value: false, initial_value: "0"}
+  - {id: set_t_status, type: std::string}
   - {id: ui_lang, type: int, restore_value: true, initial_value: "0"}   # 0=en,1=es,2=fr,3=de,4=ja,5=zh
   - {id: bat_ok, type: bool, initial_value: "false"}
   - {id: bat_ext_pwr, type: bool, initial_value: "false"}
@@ -1729,6 +1746,18 @@ script:
             id(page) = atoi(t[1].c_str());
             if (id(page) == 7) id(load_cover).execute();
             if (id(page) == 20) id(read_battery_gauge).execute();
+            if (id(page) == 25) {
+              auto cur_t = id(ntp_time).now();
+              if (!cur_t.is_valid()) cur_t = id(rtc_time).now();
+              if (cur_t.is_valid()) {
+                id(set_t_year) = cur_t.year;
+                id(set_t_month) = cur_t.month;
+                id(set_t_day) = cur_t.day_of_month;
+                id(set_t_hour) = cur_t.hour;
+                id(set_t_min) = cur_t.minute;
+              }
+              id(set_t_status) = "";
+            }
             redraw = true;
           } else if (kind == "music") {
             id(apps).ha_call("script.sticky_music", {{"command", t[1]}});
@@ -1853,6 +1882,73 @@ script:
             }
             id(settings_tab) = 1;
             id(page) = 16;
+            redraw = true;
+          } else if (kind == "tset") {
+            auto dim_of = [](int y, int mo) -> int {
+              static const int DM[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+              if (mo < 1) mo = 1;
+              if (mo > 12) mo = 12;
+              int d = DM[mo - 1];
+              if (mo == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) d = 29;
+              return d;
+            };
+            const std::string &sub = t[1];
+            const int step = atoi(t[2].c_str());
+            if (sub == "h") {
+              id(set_t_hour) = ((id(set_t_hour) + step) % 24 + 24) % 24;
+              id(set_t_status) = "";
+            } else if (sub == "ampm") {
+              id(set_t_hour) = (id(set_t_hour) + 12) % 24;
+              id(set_t_status) = "";
+            } else if (sub == "m") {
+              id(set_t_min) = ((id(set_t_min) + step) % 60 + 60) % 60;
+              id(set_t_status) = "";
+            } else if (sub == "y") {
+              id(set_t_year) = std::max(2024, std::min(2099, id(set_t_year) + step));
+              int mx = dim_of(id(set_t_year), id(set_t_month));
+              if (id(set_t_day) > mx) id(set_t_day) = mx;
+              id(set_t_status) = "";
+            } else if (sub == "mo") {
+              id(set_t_month) = ((id(set_t_month) - 1 + step) % 12 + 12) % 12 + 1;
+              int mx = dim_of(id(set_t_year), id(set_t_month));
+              if (id(set_t_day) > mx) id(set_t_day) = mx;
+              id(set_t_status) = "";
+            } else if (sub == "d") {
+              int mx = dim_of(id(set_t_year), id(set_t_month));
+              id(set_t_day) = ((id(set_t_day) - 1 + step) % mx + mx) % mx + 1;
+              id(set_t_status) = "";
+            } else if (sub == "ntp") {
+              const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
+              if (!id(apps).wifi_on() || id(apps).local_ip().empty()) {
+                id(set_t_status) = esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_NO_WIFI);
+              } else {
+                id(ntp_time).update();
+                id(set_t_status) = esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_SYNCING_NTP);
+              }
+            } else if (sub == "save") {
+              id(apply_timezone).execute();
+              struct tm tm_in{};
+              tm_in.tm_year = id(set_t_year) - 1900;
+              tm_in.tm_mon = id(set_t_month) - 1;
+              tm_in.tm_mday = id(set_t_day);
+              tm_in.tm_hour = id(set_t_hour);
+              tm_in.tm_min = id(set_t_min);
+              tm_in.tm_sec = 0;
+              tm_in.tm_isdst = -1;
+              time_t ep = mktime(&tm_in);
+              if (ep >= 1704067200) {
+                struct timeval tv{};
+                tv.tv_sec = ep;
+                tv.tv_usec = 0;
+                settimeofday(&tv, nullptr);
+                id(rtc_time).write_time();
+                id(time_source) = 3;
+                const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
+                id(set_t_status) = esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_SAVED_RTC);
+                ESP_LOGI("time", "Manual time saved: %04d-%02d-%02d %02d:%02d (epoch=%lld)",
+                         id(set_t_year), id(set_t_month), id(set_t_day), id(set_t_hour), id(set_t_min), (long long) ep);
+              }
+            }
             redraw = true;
           } else if (kind == "bat") {
             id(read_battery_gauge).execute();
@@ -2120,6 +2216,19 @@ interval:
   - interval: 1s
     then:
       - lambda: |-
+          if (id(web_time_pending)) {
+            id(web_time_pending) = false;
+            id(rtc_time).write_time();
+            id(time_source) = 3;
+            if (id(page) == 25) {
+              const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
+              id(set_t_status) = esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_SAVED_RTC);
+            }
+            if (!id(boot_splash)) {
+              const int p = id(page);
+              if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21 || p == 25) id(draw_screen).execute();
+            }
+          }
           if (id(alarm_on) && !id(alarm_active) && !id(boot_splash)) {
             auto wt_now = id(ntp_time).now();
             if (!wt_now.is_valid()) wt_now = id(rtc_time).now();
@@ -2363,16 +2472,29 @@ time:
     timezone: "PST8PDT,M3.2.0,M11.1.0"
     servers:
       - 0.pool.ntp.org
-      - 1.pool.ntp.org
       - time.cloudflare.com
+      - time.google.com
     on_time_sync:
       then:
         - pcf8563.write_time:
         - lambda: |-
             id(apply_timezone).execute();
+            id(time_source) = 2;
+            if (id(page) == 25) {
+              auto cur_t = id(ntp_time).now();
+              if (cur_t.is_valid()) {
+                id(set_t_year) = cur_t.year;
+                id(set_t_month) = cur_t.month;
+                id(set_t_day) = cur_t.day_of_month;
+                id(set_t_hour) = cur_t.hour;
+                id(set_t_min) = cur_t.minute;
+              }
+              const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
+              id(set_t_status) = std::string(esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_SRC_NTP)) + " OK";
+            }
             if (!id(boot_splash)) {
               const int p = id(page);
-              if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21) id(draw_screen).execute();
+              if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21 || p == 25) id(draw_screen).execute();
             }
     on_time:
       - seconds: 0
@@ -2605,7 +2727,11 @@ display:
           it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, TR(esphome::inkapp::i18n::NIGHT_SLEEPING));
         }
         if (!now.is_valid()) {
-          it.print(BW / 2, BH / 2, id(f_medium), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::CLK_SYNCING));
+          it.print(BW / 2, BH / 2 - 28, id(f_medium), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::CLK_SYNCING));
+          const int sbw = std::min(280, BW - 2 * m - 24), sbh = 52;
+          const int sbx = (BW - sbw) / 2, sby = BH / 2 + 12;
+          button_text(sbx, sby, sbw, sbh, std::string(TR(esphome::inkapp::i18n::SET_TIME_BTN)) + " ›", false);
+          zone(sbx, sby, sbw, sbh, "page:25");
           return;
         }
         const int disp_h = use_12h ? ((now.hour % 12 == 0) ? 12 : (now.hour % 12)) : now.hour;
@@ -2905,6 +3031,7 @@ display:
         case 22: title = TR(esphome::inkapp::i18n::HDR_CLK_PICKER); break;
         case 23: title = TR(esphome::inkapp::i18n::HDR_TZ_PICKER); break;
         case 24: title = TR(esphome::inkapp::i18n::HDR_CAL_QR); break;
+        case 25: title = TR(esphome::inkapp::i18n::HDR_SET_TIME); break;
       }
       const int hdr_h = portrait ? 80 : 64;
       esphome::inkapp::fast_fill(it, 0, 0, BW, hdr_h, S);
@@ -2920,7 +3047,7 @@ display:
       const int title_w = BW - 12 - lockw - rb - 14 - 50;
       auto *tf = pick_font(title, {id(f_heading), id(f_medium), id(f_text_b), id(f_label)}, title_w);
       it.print(50, hdr_h / 2, tf, W, TextAlign::CENTER_LEFT, fit_text(title, tf, title_w).c_str());
-      zone(0, 0, BW, hdr_h, sn == 1 ? "page:0" : "page:1");
+      zone(0, 0, BW, hdr_h, sn == 1 ? "page:0" : (sn == 25 ? "page:16" : "page:1"));
       const int top = hdr_h + 12;
 
       switch (sn) {
@@ -3449,9 +3576,9 @@ display:
 
             row_hdr(1, TR(K::SET_TIME_FMT));
             draw_row_btns(row_y(1) + lbl_h, bh,
-                          {TR(K::SET_12H), TR(K::SET_24H)},
-                          {use_12h, !use_12h},
-                          {"timefmt:12", "timefmt:24"});
+                          {TR(K::SET_12H), TR(K::SET_24H), std::string(TR(K::SET_TIME_BTN)) + " ›"},
+                          {use_12h, !use_12h, false},
+                          {"timefmt:12", "timefmt:24", "page:25"});
 
             row_hdr(2, TR(K::SET_TIME_ZONE));
             draw_row_btns(row_y(2) + lbl_h, bh,
@@ -4093,6 +4220,126 @@ display:
           zone(m, y_end - bot_bh, b2, bot_bh, "page:15");
           button_text(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, TR(K::OPEN_CAL_BTN), true);
           zone(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, "app:calendar");
+          break;
+        }
+        // ======================= Page 25: Manual Date & Time Setter (saves to PCF8563 RTC) =======================
+        case 25: {
+          using K = esphome::inkapp::i18n::Key;
+          static const char *const TZ_NAMES[18] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET", "AT", "BRT", "GMT", "EET", "IST", "CST+8", "JST", "AEST", "NZST"};
+          const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 18) ? id(tz_index) : 0;
+          const int sw = BW - 2 * m;
+          const int bot_bh = portrait ? 52 : 48;
+          const int ph = portrait ? 108 : 76;
+          const int py = top;
+          const int gap_p = portrait ? 14 : 10;
+
+          // Preview card
+          card(m, py, sw, ph, false);
+          const int eh = id(set_t_hour), em = id(set_t_min);
+          const int ey = id(set_t_year), emo = id(set_t_month), ed = id(set_t_day);
+          char pbuf[48];
+          snprintf(pbuf, sizeof(pbuf), "%s  ·  %04d-%02d-%02d", fmt_time(eh, em, true).c_str(), ey, emo, ed);
+          auto *pf = pick_font(pbuf, {portrait ? id(f_heading) : id(f_value), id(f_heading), id(f_medium), id(f_text_b)}, sw - 24);
+          it.print(BW / 2, py + ph / 2 - (portrait ? 16 : 12), pf, S, TextAlign::CENTER, fit_text(pbuf, pf, sw - 24).c_str());
+          const char *src_s = id(time_source) == 2 ? TR(K::TM_SRC_NTP)
+                            : (id(time_source) == 3 ? TR(K::TM_SRC_MANUAL)
+                            : (id(time_source) == 1 ? TR(K::TM_SRC_RTC) : TR(K::TM_SRC_UNSET)));
+          std::string st_line = !id(set_t_status).empty()
+                              ? id(set_t_status)
+                              : (std::string("TZ: ") + TZ_NAMES[tz_i] + "  ·  " + TR(K::TM_SRC_LBL) + ": " + src_s);
+          auto *sf = pick_font(st_line, {id(f_text), id(f_small), id(f_label)}, sw - 24);
+          it.print(BW / 2, py + ph / 2 + (portrait ? 22 : 18), sf, S, TextAlign::CENTER, fit_text(st_line, sf, sw - 24).c_str());
+
+          // Helper: horizontal stepper bar inside [x, x+w] at y with height h
+          auto draw_stepper = [&](int x, int y, int w, int h, const char *lbl, const std::string &val,
+                                  const std::vector<std::string> &b_lbl, const std::vector<std::string> &b_cmd,
+                                  int val_idx) {
+            it.print(x, y, id(f_label), S, lbl);
+            const int by = y + 19;
+            const int bh_s = h - 19;
+            const int n = (int) b_lbl.size();
+            const int g_s = 8;
+            // Give the value display slightly more room than +/- buttons
+            const int val_w = std::max(72, (w - (n - 1) * g_s) / (n >= 5 ? 3 : 2) - (n == 4 ? 12 : 0));
+            const int btn_w = (w - (n - 1) * g_s - val_w) / (n - 1);
+            int cx = x;
+            for (int i = 0; i < n; i++) {
+              const bool is_val = (i == val_idx);
+              int cw = is_val ? val_w : btn_w;
+              if (i == n - 1) cw = (x + w) - cx;
+              if (is_val) {
+                card(cx, by, cw, bh_s, false);
+                auto *vf = pick_font(val, {id(f_medium), id(f_text_b), id(f_label)}, cw - 8);
+                it.print(cx + cw / 2, by + bh_s / 2, vf, S, TextAlign::CENTER, fit_text(val, vf, cw - 8).c_str());
+              } else {
+                button_text(cx, by, cw, bh_s, b_lbl[i], false);
+              }
+              if (!b_cmd[i].empty()) zone(cx, by, cw, bh_s, b_cmd[i]);
+              cx += cw + g_s;
+            }
+          };
+
+          const int cy0 = py + ph + gap_p;
+          const int ch_tot = (y_end - bot_bh - gap_p) - cy0;
+          const int h12 = (eh % 12 == 0) ? 12 : (eh % 12);
+          char hbuf[16], mbuf[16], ybuf[16], mobuf[16], dbuf[16];
+          if (use_12h) snprintf(hbuf, sizeof(hbuf), "%d %s", h12, ampm_of(eh));
+          else snprintf(hbuf, sizeof(hbuf), "%02d", eh);
+          snprintf(mbuf, sizeof(mbuf), "%02d", em);
+          snprintf(ybuf, sizeof(ybuf), "%04d", ey);
+          snprintf(mobuf, sizeof(mobuf), "%02d", emo);
+          snprintf(dbuf, sizeof(dbuf), "%02d", ed);
+
+          if (portrait) {
+            const int rg = 12;
+            const int rh = (ch_tot - 4 * rg) / 5;
+            if (use_12h) {
+              draw_stepper(m, cy0 + 0 * (rh + rg), sw, rh, TR(K::TM_HOUR), hbuf,
+                           {"-", hbuf, "+", "AM/PM"}, {"tset:h:-1", "", "tset:h:1", "tset:ampm"}, 1);
+            } else {
+              draw_stepper(m, cy0 + 0 * (rh + rg), sw, rh, TR(K::TM_HOUR), hbuf,
+                           {"-", hbuf, "+"}, {"tset:h:-1", "", "tset:h:1"}, 1);
+            }
+            draw_stepper(m, cy0 + 1 * (rh + rg), sw, rh, TR(K::TM_MINUTE), mbuf,
+                         {"-5", "-", mbuf, "+", "+5"}, {"tset:m:-5", "tset:m:-1", "", "tset:m:1", "tset:m:5"}, 2);
+            draw_stepper(m, cy0 + 2 * (rh + rg), sw, rh, TR(K::TM_YEAR), ybuf,
+                         {"-", ybuf, "+"}, {"tset:y:-1", "", "tset:y:1"}, 1);
+            draw_stepper(m, cy0 + 3 * (rh + rg), sw, rh, TR(K::TM_MONTH), mobuf,
+                         {"-", mobuf, "+"}, {"tset:mo:-1", "", "tset:mo:1"}, 1);
+            draw_stepper(m, cy0 + 4 * (rh + rg), sw, rh, TR(K::TM_DAY), dbuf,
+                         {"-", dbuf, "+"}, {"tset:d:-1", "", "tset:d:1"}, 1);
+          } else {
+            const int rg = 10;
+            const int rh = (ch_tot - 2 * rg) / 3;
+            if (use_12h) {
+              draw_stepper(m, cy0 + 0 * (rh + rg), sw, rh, TR(K::TM_HOUR), hbuf,
+                           {"-", hbuf, "+", "AM/PM"}, {"tset:h:-1", "", "tset:h:1", "tset:ampm"}, 1);
+            } else {
+              draw_stepper(m, cy0 + 0 * (rh + rg), sw, rh, TR(K::TM_HOUR), hbuf,
+                           {"-", hbuf, "+"}, {"tset:h:-1", "", "tset:h:1"}, 1);
+            }
+            draw_stepper(m, cy0 + 1 * (rh + rg), sw, rh, TR(K::TM_MINUTE), mbuf,
+                         {"-5", "-", mbuf, "+", "+5"}, {"tset:m:-5", "tset:m:-1", "", "tset:m:1", "tset:m:5"}, 2);
+            const int dg = 12;
+            const int dw3 = (sw - 2 * dg) / 3;
+            const int dy = cy0 + 2 * (rh + rg);
+            draw_stepper(m, dy, dw3, rh, TR(K::TM_YEAR), ybuf,
+                         {"-", ybuf, "+"}, {"tset:y:-1", "", "tset:y:1"}, 1);
+            draw_stepper(m + dw3 + dg, dy, dw3, rh, TR(K::TM_MONTH), mobuf,
+                         {"-", mobuf, "+"}, {"tset:mo:-1", "", "tset:mo:1"}, 1);
+            draw_stepper(m + 2 * (dw3 + dg), dy, sw - 2 * (dw3 + dg), rh, TR(K::TM_DAY), dbuf,
+                         {"-", dbuf, "+"}, {"tset:d:-1", "", "tset:d:1"}, 1);
+          }
+
+          // Bottom action bar: Save Time (solid primary), Sync NTP, Back
+          const int bg = 10;
+          const int bw3 = (sw - 2 * bg) / 3;
+          button_text(m, y_end - bot_bh, bw3, bot_bh, TR(K::TM_SAVE_TIME), true);
+          zone(m, y_end - bot_bh, bw3, bot_bh, "tset:save");
+          button_text(m + bw3 + bg, y_end - bot_bh, bw3, bot_bh, TR(K::TM_SYNC_NTP), false);
+          zone(m + bw3 + bg, y_end - bot_bh, bw3, bot_bh, "tset:ntp");
+          button_text(m + 2 * (bw3 + bg), y_end - bot_bh, sw - 2 * (bw3 + bg), bot_bh, TR(K::BT_BACK_SET), false);
+          zone(m + 2 * (bw3 + bg), y_end - bot_bh, sw - 2 * (bw3 + bg), bot_bh, "page:16");
           break;
         }
       }

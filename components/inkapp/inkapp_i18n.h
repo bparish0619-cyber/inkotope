@@ -255,6 +255,24 @@ enum Key {
   CLK_DESC_FLIP,
   CLK_DESC_WORDS,
   CLK_DESC_DIAL,
+  // Manual date/time setter
+  HDR_SET_TIME,
+  SET_TIME_BTN,
+  TM_YEAR,
+  TM_MONTH,
+  TM_DAY,
+  TM_HOUR,
+  TM_MINUTE,
+  TM_SAVE_TIME,
+  TM_SYNC_NTP,
+  TM_SAVED_RTC,
+  TM_SRC_LBL,
+  TM_SRC_UNSET,
+  TM_SRC_RTC,
+  TM_SRC_NTP,
+  TM_SRC_MANUAL,
+  TM_SYNCING_NTP,
+  TM_NO_WIFI,
   KEY_COUNT
 };
 
@@ -497,6 +515,24 @@ inline const char *tr(int lang, Key k) {
       /* CLK_DESC_FLIP */    {"Split-flap desk tiles", "Estilo panel flip", "Volets façon gare", "Klappanzeige", "パタパタ時計風", "复古翻页卡片"},
       /* CLK_DESC_WORDS */   {"Written out in words", "La hora en palabras", "L'heure en toutes lettres", "Zeit in Worten", "英語テキスト表示", "英文文字报时"},
       /* CLK_DESC_DIAL */    {"Minimal sweep dial", "Esfera con arco limpio", "Cadran épuré", "Minimal-Zifferblatt", "すっきり文字盤", "简约刻度表盘"},
+      // Manual date/time setter
+      /* HDR_SET_TIME */     {"Set Time", "Ajustar hora", "Régler l'heure", "Uhr stellen", "時刻設定", "设置时间"},
+      /* SET_TIME_BTN */     {"Set Time", "Ajustar hora", "Régler l'heure", "Uhr stellen", "時刻設定", "设置时间"},
+      /* TM_YEAR */          {"YEAR", "AÑO", "ANNÉE", "JAHR", "年", "年"},
+      /* TM_MONTH */         {"MONTH", "MES", "MOIS", "MONAT", "月", "月"},
+      /* TM_DAY */           {"DAY", "DÍA", "JOUR", "TAG", "日", "日"},
+      /* TM_HOUR */          {"HOUR", "HORA", "HEURE", "STD.", "時", "时"},
+      /* TM_MINUTE */        {"MINUTE", "MINUTO", "MINUTE", "MIN.", "分", "分"},
+      /* TM_SAVE_TIME */     {"Save Time", "Guardar", "Enregistrer", "Speichern", "保存", "保存时间"},
+      /* TM_SYNC_NTP */      {"Sync NTP", "Sincr. NTP", "Synchro NTP", "NTP-Sync", "NTP同期", "NTP同步"},
+      /* TM_SAVED_RTC */     {"Saved to RTC", "Guardado en RTC", "Enregistré (RTC)", "In RTC gespeichert", "RTCに保存", "已保存"},
+      /* TM_SRC_LBL */       {"Source", "Fuente", "Source", "Quelle", "方式", "源"},
+      /* TM_SRC_UNSET */     {"Not set", "Sin ajustar", "Non réglé", "Nicht gesetzt", "未設定", "未设置"},
+      /* TM_SRC_RTC */       {"RTC", "RTC", "RTC", "RTC", "RTC", "RTC"},
+      /* TM_SRC_NTP */       {"NTP", "NTP", "NTP", "NTP", "NTP", "NTP"},
+      /* TM_SRC_MANUAL */    {"Manual", "Manual", "Manuel", "Manuell", "手動", "手动"},
+      /* TM_SYNCING_NTP */   {"Syncing NTP...", "Sincronizando...", "Synchro NTP...", "NTP-Abruf...", "同期中...", "同步中..."},
+      /* TM_NO_WIFI */       {"No Wi-Fi · Set manually", "Sin Wi-Fi · Ajuste manual", "Sans Wi-Fi · Réglage manuel", "Kein WLAN · Manuell", "Wi-Fiなし・手動設定", "无Wi-Fi·请手动设置"},
   };
   int l = (lang >= 0 && lang < LANG_COUNT) ? lang : 0;
   return T[k][l];

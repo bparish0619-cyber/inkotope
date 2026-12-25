@@ -126,6 +126,8 @@ class InkApp : public Component {
   void set_redraw_callback(std::function<bool(bool)> cb) { this->redraw_cb_ = std::move(cb); }
   void set_quit_callback(std::function<void()> cb) { this->quit_cb_ = std::move(cb); }
   void set_battery_callback(std::function<float()> cb) { this->battery_cb_ = std::move(cb); }
+  void set_time_callback(std::function<void()> cb) { this->time_cb_ = std::move(cb); }
+  void notify_time_set() { if (this->time_cb_) this->time_cb_(); }
   void set_catalogue_callback(std::function<void()> cb) { this->catalogue_cb_ = std::move(cb); }
   // App requests an orientation: 0 any, 1 portrait, 2 landscape
   void set_orientation_callback(std::function<void(int)> cb) { this->orient_cb_ = std::move(cb); }
@@ -230,6 +232,7 @@ class InkApp : public Component {
   std::vector<int16_t> stroke_;
   std::string sd_dir_;  // app from the SD card: load files on demand
   std::function<float()> battery_cb_;
+  std::function<void()> time_cb_;
   bool submit_net(const std::string &url, const std::string &method, const std::string &body,
                   const std::string &headers, int timeout);
   bool store_get(const std::string &key, std::string &out);

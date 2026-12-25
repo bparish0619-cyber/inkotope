@@ -16,6 +16,7 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <sys/time.h>
 #ifdef USE_WIFI
 #include <esp_wifi.h>
 #endif
@@ -188,6 +189,11 @@ small{color:#555}
   <div id="calList" style="font-size:14px;margin:8px 0"></div>
   <a href="/calendar" style="display:inline-block;padding:7px 14px;border:2px solid #111;border-radius:10px;background:#111;color:#fff;text-decoration:none;font-size:14px;font-weight:700">Open Calendar Manager &rarr;</a>
 </div>
+<div class="card" id="timeCard">
+  <b>Device Clock</b> <small id="timeStatus"></small>
+  <p class="intro" style="margin-top:4px">Sync Sticky&rsquo;s hardware clock (PCF8563 RTC) directly from this browser when NTP cannot reach the internet. Your selected time zone on Sticky stays unchanged.</p>
+  <button class="solid" style="font:inherit;border:2px solid #111;border-radius:10px;padding:7px 16px;cursor:pointer" onclick="syncTimeNow()">Sync Time from This Device</button>
+</div>
 <div class="card" id="list">…</div>
 </main>
 <script>
@@ -352,7 +358,22 @@ async function loadCal(){
     }
   }catch(e){}
 }
-go('/');loadTodos();loadAi();loadCal();
+async function loadTime(){
+  try{
+    const r=await fetch('/files/api/time');
+    if(!r.ok)return;
+    const j=await r.json();
+    $('timeStatus').textContent=j.valid?('('+new Date(j.epoch*1000).toLocaleString()+')'):'(not set)';
+  }catch(e){}
+}
+async function syncTimeNow(){
+  $('timeStatus').textContent='Syncing...';
+  const epoch=Math.floor(Date.now()/1000);
+  const r=await fetch('/files/api/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({epoch})});
+  let j;try{j=await r.json()}catch(e){j={ok:false,msg:'HTTP '+r.status}}
+  $('timeStatus').textContent=j.ok?('Synced · '+new Date(epoch*1000).toLocaleString()):('Error: '+j.msg);
+}
+go('/');loadTodos();loadAi();loadCal();loadTime();
 </script></body></html>)HTML";
 
 static const char CAL_PAGE[] = R"HTML(<!DOCTYPE html>
@@ -831,6 +852,46 @@ class FileHandler : public AsyncWebHandler {
     send_state(200, true, "");
   }
 
+  void handleTime_(AsyncWebServerRequest *request) {
+    InkApp *app = inkapp_current();
+    if (app == nullptr) {
+      this->reply_(request, 503, false, "runtime not ready");
+      return;
+    }
+    if (request->method() == HTTP_POST) {
+      if (this->upload_.empty() || this->upload_.size() > 512) {
+        this->upload_.clear();
+        this->reply_(request, 400, false, "invalid JSON payload");
+        return;
+      }
+      JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(this->upload_.data()), this->upload_.size());
+      this->upload_.clear();
+      JsonObject o = doc.as<JsonObject>();
+      if (o.isNull() || (!o["epoch"].is<int64_t>() && !o["epoch"].is<double>())) {
+        this->reply_(request, 400, false, "missing epoch");
+        return;
+      }
+      const int64_t ep = o["epoch"].is<int64_t>() ? o["epoch"].as<int64_t>() : (int64_t) o["epoch"].as<double>();
+      if (ep < 1704067200LL || ep > 4102444800LL) {
+        this->reply_(request, 400, false, "epoch out of range");
+        return;
+      }
+      struct timeval tv{};
+      tv.tv_sec = (time_t) ep;
+      tv.tv_usec = 0;
+      settimeofday(&tv, nullptr);
+      app->notify_time_set();
+      std::string resp = "{\"ok\":true,\"epoch\":" + std::to_string(ep) + ",\"valid\":true}";
+      request->send(200, "application/json", resp.c_str());
+      return;
+    }
+    const int64_t now_ep = (int64_t) time(nullptr);
+    const bool valid = now_ep >= 1704067200LL;
+    std::string resp = std::string("{\"ok\":true,\"epoch\":") + std::to_string(now_ep) +
+                       ",\"valid\":" + (valid ? "true" : "false") + "}";
+    request->send(200, "application/json", resp.c_str());
+  }
+
   void handleRequest(AsyncWebServerRequest *request) override {
     char buf[AsyncWebServerRequest::URL_BUF_SIZE];
     std::string u = request->url_to(buf).str();
@@ -848,6 +909,10 @@ class FileHandler : public AsyncWebHandler {
     }
     if (u == "/files/api/calendar") {
       this->handleCalendar_(request);
+      return;
+    }
+    if (u == "/files/api/time") {
+      this->handleTime_(request);
       return;
     }
     std::string path = request->arg("path");
