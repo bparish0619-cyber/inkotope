@@ -59,6 +59,8 @@ esphome:
             });
             id(apps).set_quit_callback([]() {
               id(quick_bar_open) = false;
+              const std::string lc = id(apps).pref_get("lang");
+              if (!lc.empty()) id(ui_lang) = esphome::inkapp::i18n::code_to_id(lc);
               const std::string cid = id(apps).current_id();
               if (cid == "dashboard" && !id(setup_done)) {
                 id(setup_done) = true;
@@ -125,6 +127,11 @@ esphome:
             id(orient_count) = 0;
             id(apply_timezone).execute();
             id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
+            {
+              const std::string lc = id(apps).pref_get("lang");
+              if (!lc.empty()) id(ui_lang) = esphome::inkapp::i18n::code_to_id(lc);
+              else id(apps).pref_set("lang", esphome::inkapp::i18n::id_to_code(id(ui_lang)));
+            }
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
         # Boot splash screen with Parchment OS logo (skipped on deep-sleep wake)
@@ -319,6 +326,7 @@ globals:
   - {id: clock_style, type: int, restore_value: true, initial_value: "0"}
   - {id: clock_12h, type: bool, restore_value: true, initial_value: "true"}
   - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0=PT,1=MT,2=CT,3=ET,4=AZ,5=AK,6=HI,7=UTC,8=CET
+  - {id: ui_lang, type: int, restore_value: true, initial_value: "0"}   # 0=en,1=es,2=fr,3=de,4=ja,5=zh
   - {id: night_enabled, type: bool, restore_value: true, initial_value: "true"}
   - {id: night_from, type: int, restore_value: true, initial_value: "0"}
   - {id: night_to, type: int, restore_value: true, initial_value: "6"}
@@ -407,18 +415,60 @@ globals:
   - {id: ble_saved_type, type: int, restore_value: true, initial_value: "0"}
 
 font:
-  - {file: "gfonts://Inter@700", id: f_label, size: 15, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@400", id: f_small, size: 17, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@400", id: f_text, size: 19, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: f_text_b, size: 19, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: f_medium, size: 24, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: f_heading, size: 28, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: f_value, size: 32, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@400", id: a_13, size: 13, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@500", id: a_11, size: 11, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: a_17b, size: 17, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@400", id: a_22, size: 22, glyphsets: [GF_Latin_Core]}
-  - {file: "gfonts://Inter@700", id: a_22b, size: 22, glyphsets: [GF_Latin_Core]}
+  - file: "gfonts://Inter@700"
+    id: f_label
+    size: 15
+    glyphsets: [GF_Latin_Core]
+    extras: &cjk_extras
+    - file: "fonts/parchment_cjk_jp.otf"
+        glyphs: [
+          "\u3001", "\u3002", "\u300C", "\u300D", "\u3042", "\u3044", "\u3046", "\u304A", "\u304B", "\u304C", "\u304D", "\u304E", "\u304F", "\u3050", "\u3051", "\u3053",
+          "\u3055", "\u3057", "\u3058", "\u3059", "\u305B", "\u305D", "\u305F", "\u3060", "\u3064", "\u3066", "\u3067", "\u3068", "\u306A", "\u306B", "\u306E", "\u306F",
+          "\u3078", "\u3079", "\u307E", "\u307F", "\u3081", "\u3082", "\u3084", "\u3088", "\u3089", "\u308A", "\u308B", "\u3092", "\u3093", "\u30A1", "\u30A2", "\u30A3",
+          "\u30A4", "\u30A6", "\u30A8", "\u30A9", "\u30AA", "\u30AB", "\u30AC", "\u30AD", "\u30AE", "\u30AF", "\u30B0", "\u30B4", "\u30B6", "\u30B7", "\u30B8", "\u30B9",
+          "\u30BB", "\u30BD", "\u30BE", "\u30BF", "\u30C0", "\u30C1", "\u30C3", "\u30C4", "\u30C6", "\u30C7", "\u30C8", "\u30C9", "\u30CA", "\u30CB", "\u30CD", "\u30CE",
+          "\u30D0", "\u30D5", "\u30D7", "\u30D8", "\u30DA", "\u30DB", "\u30DC", "\u30DD", "\u30DE", "\u30DF", "\u30E0", "\u30E1", "\u30E2", "\u30E3", "\u30E4", "\u30E5",
+          "\u30E7", "\u30E9", "\u30EA", "\u30EB", "\u30EC", "\u30ED", "\u30EF", "\u30F3", "\u30FB", "\u30FC", "\u4E00", "\u4E09", "\u4E0A", "\u4E0B", "\u4E2D", "\u4E86",
+          "\u4E88", "\u4E8C", "\u4E94", "\u4ECA", "\u4F11", "\u4F5C", "\u4FDD", "\u4FE1", "\u505C", "\u5099", "\u50CF", "\u5148", "\u5165", "\u516D", "\u518D", "\u51FA",
+          "\u5206", "\u5207", "\u521D", "\u523B", "\u524D", "\u529B", "\u52B9", "\u52D5", "\u5358", "\u5373", "\u539F", "\u53BB", "\u53CD", "\u53D6", "\u53F3", "\u540C",
+          "\u5411", "\u56DB", "\u56DE", "\u56FA", "\u571F", "\u5728", "\u58F0", "\u5909", "\u591C", "\u5927", "\u5929", "\u597D", "\u59CB", "\u5B58", "\u5B8C", "\u5B9A",
+          "\u5B9F", "\u5BFE", "\u5C4B", "\u5DE6", "\u5E30", "\u5E38", "\u5E74", "\u5EA6", "\u5F0F", "\u5F31", "\u5F62", "\u5F97", "\u5FA9", "\u614B", "\u6210", "\u623B",
+          "\u629E", "\u62BC", "\u63A5", "\u64CD", "\u65B0", "\u65E2", "\u65E5", "\u660E", "\u661F", "\u6620", "\u6642", "\u666E", "\u66DC", "\u66F4", "\u66FF", "\u6700",
+          "\u6708", "\u6709", "\u671F", "\u6728", "\u672A", "\u672C", "\u6821", "\u691C", "\u697D", "\u69CB", "\u6A19", "\u6B21", "\u6B62", "\u6B63", "\u6B8B", "\u6BCE",
+          "\u6C17", "\u6C34", "\u6C60", "\u6D88", "\u6E08", "\u6E29", "\u6E96", "\u706B", "\u7121", "\u72B6", "\u72EC", "\u73FE", "\u7406", "\u751F", "\u7528", "\u753B",
+          "\u767A", "\u7701", "\u77ED", "\u793A", "\u79D2", "\u7B56", "\u7BA1", "\u7BC0", "\u7D04", "\u7D22", "\u7D30", "\u7D9A", "\u7DDA", "\u7DE8", "\u81EA", "\u822C",
+          "\u826F", "\u8272", "\u884C", "\u8868", "\u898B", "\u8A00", "\u8A08", "\u8A2D", "\u8A73", "\u8A9E", "\u8AAD", "\u8EE2", "\u8FBC", "\u9001", "\u901A", "\u904B",
+          "\u904E", "\u9078", "\u90E8", "\u91D1", "\u9332", "\u9577", "\u9589", "\u958B", "\u9593", "\u96C6", "\u96FB", "\u975E", "\u9762", "\u97F3", "\uFF01", "\uFF08",
+          "\uFF09", "\uFF1A"
+        ]
+      - file: "fonts/parchment_cjk_sc.otf"
+        glyphs: [
+          "\u4E0E", "\u4E3B", "\u4E4B", "\u4E50", "\u4E66", "\u4E8E", "\u4EAE", "\u4EC5", "\u4ECE", "\u4EE5", "\u4EEA", "\u4EF6", "\u4F20", "\u4F53", "\u4F59", "\u4F60",
+          "\u4F73", "\u4F7F", "\u5168", "\u5173", "\u5177", "\u5178", "\u5185", "\u518C", "\u5199", "\u51C6", "\u51FB", "\u5212", "\u5230", "\u5236", "\u5237", "\u5269",
+          "\u529E", "\u529F", "\u52A0", "\u52A8", "\u52A9", "\u52BF", "\u533A", "\u5355", "\u5357", "\u5361", "\u53D1", "\u53EF", "\u5408", "\u540E", "\u542F", "\u548C",
+          "\u54CD", "\u5524", "\u5668", "\u56FE", "\u57FA", "\u5907", "\u5B89", "\u5B9E", "\u5BB6", "\u5BB9", "\u5BC6", "\u5BF9", "\u5BFC", "\u5C01", "\u5C0F", "\u5C1A",
+          "\u5C31", "\u5C40", "\u5C45", "\u5C4F", "\u5DE5", "\u5DF2", "\u5E18", "\u5E2E", "\u5E55", "\u5E93", "\u5E94", "\u5F00", "\u5F55", "\u5F71", "\u5F80", "\u5F85",
+          "\u5FBD", "\u5FEB", "\u6001", "\u6027", "\u60C5", "\u6216", "\u623F", "\u624B", "\u6253", "\u626B", "\u627E", "\u62E9", "\u6301", "\u6307", "\u6309", "\u6362",
+          "\u636E", "\u6377", "\u63A7", "\u63CF", "\u6458", "\u64AD", "\u6539", "\u653E", "\u6548", "\u6570", "\u6587", "\u65B9", "\u65CB", "\u65E0", "\u65F6", "\u663E",
+          "\u665A", "\u667A", "\u6682", "\u6781", "\u6807", "\u680F", "\u6837", "\u683C", "\u6846", "\u6A21", "\u6B22", "\u6B65", "\u6BB5", "\u6BCF", "\u6C14", "\u6CA1",
+          "\u6CD5", "\u6D4F", "\u6DF1", "\u6DFB", "\u6E05", "\u6E90", "\u6ED1", "\u6EDA", "\u70B9", "\u7247", "\u7259", "\u73B0", "\u73ED", "\u7535", "\u756A", "\u7684",
+          "\u76D8", "\u76F8", "\u7720", "\u786E", "\u7A0B", "\u7A97", "\u7ACB", "\u7AD9", "\u7AE0", "\u7B14", "\u7B2C", "\u7B80", "\u7C4D", "\u7EA6", "\u7EBF", "\u7ECF",
+          "\u7ED9", "\u7EDC", "\u7EE7", "\u7EEA", "\u7EED", "\u7F51", "\u7F6E", "\u7FFB", "\u8017", "\u80FD", "\u81F4", "\u8282", "\u8304", "\u83DC", "\u84DD", "\u85CF",
+          "\u8981", "\u89C8", "\u89E6", "\u8BA1", "\u8BA4", "\u8BA9", "\u8BB0", "\u8BB8", "\u8BBE", "\u8BC1", "\u8BE6", "\u8BED", "\u8BF7", "\u8C22", "\u8DF3", "\u8F6C",
+          "\u8F7D", "\u8F83", "\u8FC7", "\u8FCE", "\u8FD0", "\u8FD4", "\u8FDE", "\u9002", "\u9009", "\u914D", "\u9192", "\u91CD", "\u91CF", "\u9488", "\u949F", "\u94A5",
+          "\u9501", "\u952E", "\u957F", "\u95ED", "\u95F2", "\u95F4", "\u95F9", "\u968F", "\u9690", "\u9875", "\u989C", "\u9ED8", "\uFF0C"
+        ]
+  - {file: "gfonts://Inter@400", id: f_small, size: 17, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@400", id: f_text, size: 19, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: f_text_b, size: 19, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: f_medium, size: 24, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: f_heading, size: 28, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: f_value, size: 32, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@400", id: a_13, size: 13, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@500", id: a_11, size: 11, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: a_17b, size: 17, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@400", id: a_22, size: 22, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
+  - {file: "gfonts://Inter@700", id: a_22b, size: 22, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
   - {file: "gfonts://Inter@700", id: a_40b, size: 40, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Inter@700", id: a_56b, size: 56, glyphsets: [GF_Latin_Core]}
   - {file: "gfonts://Inter@700", id: a_88b, size: 88, glyphsets: [GF_Latin_Core]}
@@ -1630,6 +1680,13 @@ script:
             id(tz_index) = ((id(tz_index) + step) % 9 + 9) % 9;
             id(apply_timezone).execute();
             redraw = true;
+          } else if (kind == "lang") {
+            int nl = atoi(t[1].c_str());
+            if (nl >= 0 && nl < esphome::inkapp::i18n::LANG_COUNT) {
+              id(ui_lang) = nl;
+              id(apps).pref_set("lang", esphome::inkapp::i18n::id_to_code(nl));
+            }
+            redraw = true;
           } else if (kind == "nightwifi") {
             if (t[1] == "1") id(night_wifi_off) = true;
             else if (t[1] == "0") id(night_wifi_off) = false;
@@ -2234,6 +2291,8 @@ display:
       else snprintf(bat_s, sizeof(bat_s), "-");
 
       const int sn = id(page);
+      const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
+      auto TR = [&](esphome::inkapp::i18n::Key k) -> const char * { return esphome::inkapp::i18n::tr(L, k); };
       // Quick Bar overlay (drawn at end)
       auto draw_quick_bar = [&]() {
         const bool app = sn == 30;
@@ -2241,22 +2300,23 @@ display:
         const bool w_on = id(apps).wifi_on();
         struct BarItem { const char *icon; const char *name; const char *cmd; bool active; };
         std::vector<BarItem> ls;
-        if (app) ls.push_back({"\U000F004D", "Back", "bar:appback", false});
-        ls.push_back({app ? "\U000F0206" : "\U000F004D", app ? "Close" : "Back", "bar:back", false});
-        ls.push_back({"\U000F02DC", "Clock", "bar:home", false});
-        ls.push_back({"\U000F0450", "Refresh", "bar:refresh", false});
-        ls.push_back({"\U000F033E", "Lock", "bar:lock", false});
-        ls.push_back({w_on ? "\U000F05A9" : "\U000F05AA", w_on ? "Wi-Fi on" : "Wi-Fi off", "bar:wifi", w_on});
+        using K = esphome::inkapp::i18n::Key;
+        if (app) ls.push_back({"\U000F004D", TR(K::QB_BACK), "bar:appback", false});
+        ls.push_back({app ? "\U000F0206" : "\U000F004D", app ? TR(K::QB_CLOSE) : TR(K::QB_BACK), "bar:back", false});
+        ls.push_back({"\U000F02DC", TR(K::QB_CLOCK), "bar:home", false});
+        ls.push_back({"\U000F0450", TR(K::QB_REFRESH), "bar:refresh", false});
+        ls.push_back({"\U000F033E", TR(K::QB_LOCK), "bar:lock", false});
+        ls.push_back({w_on ? "\U000F05A9" : "\U000F05AA", w_on ? TR(K::QB_WIFI_ON) : TR(K::QB_WIFI_OFF), "bar:wifi", w_on});
         {
           const bool b_on = id(bt_on), b_kb = id(ble_hid_connected) && !id(ble_report_handles).empty();
           ls.push_back({b_kb ? "\U000F00B1" : (b_on ? "\U000F00AF" : "\U000F00B2"),
-                        b_kb ? "Keyboard" : (b_on ? "BT on" : "BT off"),
+                        b_kb ? TR(K::QB_KEYBOARD) : (b_on ? TR(K::QB_BT_ON) : TR(K::QB_BT_OFF)),
                         "bar:bt", b_on});
         }
-        ls.push_back({id(sound_on) ? "\U000F057E" : "\U000F0581", id(sound_on) ? "Sound on" : "Sound off", "bar:sound", id(sound_on)});
-        ls.push_back({auto_r ? "\U000F0475" : "\U000F0478", auto_r ? "Auto-Rot." : "Locked", "bar:auto", auto_r});
-        ls.push_back({"\U000F0594", "Sleep", "bar:sleep", false});
-        ls.push_back({"\U000F0467", id(ha_mode) ? "Mode: HA" : "Mode: Solo", "bar:mode", id(ha_mode)});
+        ls.push_back({id(sound_on) ? "\U000F057E" : "\U000F0581", id(sound_on) ? TR(K::QB_SOUND_ON) : TR(K::QB_SOUND_OFF), "bar:sound", id(sound_on)});
+        ls.push_back({auto_r ? "\U000F0475" : "\U000F0478", auto_r ? TR(K::QB_AUTOROT) : TR(K::QB_LOCKED), "bar:auto", auto_r});
+        ls.push_back({"\U000F0594", TR(K::QB_SLEEP), "bar:sleep", false});
+        ls.push_back({"\U000F0467", id(ha_mode) ? TR(K::QB_MODE_HA) : TR(K::QB_MODE_SOLO), "bar:mode", id(ha_mode)});
         const int n = ls.size();
         const int cols = portrait ? 3 : (n > 8 ? 5 : n), rows = (n + cols - 1) / cols;
         const int pad = 12, lg = 10, hdr_h = 44, bh = portrait ? 96 : 86;
@@ -2267,10 +2327,10 @@ display:
         esphome::inkapp::fast_fill(it, 0, 0, BW, ph, S);
         esphome::inkapp::fast_fill(it, 0, ph, BW, 3, W);
         esphome::inkapp::fast_fill(it, 0, ph + 3, BW, 3, S);
-        std::string status = (now.is_valid() ? fmt_time(now.hour, now.minute, true) : std::string("--:--")) + "  ·  Battery " + bat_s;
+        std::string status = (now.is_valid() ? fmt_time(now.hour, now.minute, true) : std::string("--:--")) + "  ·  " + TR(K::CLK_BATTERY) + " " + bat_s;
         it.print(pad + 4, hdr_h / 2 + 2, id(f_text_b), W, TextAlign::CENTER_LEFT, status.c_str());
         if (!portrait)
-          it.print(BW - pad - 4, hdr_h / 2 + 2, id(f_label), W, TextAlign::CENTER_RIGHT, "swipe up to close");
+          it.print(BW - pad - 4, hdr_h / 2 + 2, id(f_label), W, TextAlign::CENTER_RIGHT, TR(K::QB_SWIPE_CLOSE));
         for (int i = 0; i < n; i++) {
           const int x = pad + (i % cols) * (bw + lg), y = hdr_h + (i / cols) * (bh + lg);
           const auto &e = ls[i];
@@ -2339,11 +2399,11 @@ display:
           if (use_12h) it.print(BW / 2, BH / 2 + 52, id(f_heading), S, TextAlign::TOP_CENTER, ampm_of(now.hour));
         } else {
           it.print(BW / 2, BH / 2 - 90, id(i_large), S, TextAlign::CENTER, "\U000F0594");
-          it.print(BW / 2, BH / 2 - 10, id(f_heading), S, TextAlign::CENTER, "Good Night");
+          it.print(BW / 2, BH / 2 - 10, id(f_heading), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::NIGHT_GOOD));
         }
-        char nf[96];
-        if (id(deep_sleeping)) snprintf(nf, sizeof(nf), "Sleeping · Press OK / Up / Down to wake");
-        else snprintf(nf, sizeof(nf), "Night Mode %s - %s%s · Tap to wake", fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str(), id(night_wifi_off) ? " (Wi-Fi off)" : "");
+        char nf[160];
+        if (id(deep_sleeping)) snprintf(nf, sizeof(nf), "%s", TR(esphome::inkapp::i18n::NIGHT_SLEEPING));
+        else snprintf(nf, sizeof(nf), "%s %s - %s%s · %s", TR(esphome::inkapp::i18n::NIGHT_MODE_LBL), fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str(), id(night_wifi_off) ? TR(esphome::inkapp::i18n::NIGHT_WIFI_OFF_TAG) : "", TR(esphome::inkapp::i18n::NIGHT_TAP_WAKE));
         rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
         it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, nf);
         return;
@@ -2362,22 +2422,24 @@ display:
         }
         if (id(deep_sleeping)) {
           rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
-          it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, "Sleeping · Press OK / Up / Down to wake");
+          it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, TR(esphome::inkapp::i18n::NIGHT_SLEEPING));
         }
         if (!now.is_valid()) {
-          it.print(BW / 2, BH / 2, id(f_medium), S, TextAlign::CENTER, "Syncing time ...");
+          it.print(BW / 2, BH / 2, id(f_medium), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::CLK_SYNCING));
           return;
         }
-        const char *wd_en[] = {"SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"};
-        const char *mo_en[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
         const int disp_h = use_12h ? ((now.hour % 12 == 0) ? 12 : (now.hour % 12)) : now.hour;
         const char *ampm = ampm_of(now.hour);
-        char hh[4], mi[4], date_str[48];
+        char hh[4], mi[4], date_str[64];
         if (use_12h) snprintf(hh, sizeof(hh), "%d", disp_h);
         else snprintf(hh, sizeof(hh), "%02d", disp_h);
         snprintf(mi, sizeof(mi), "%02d", now.minute);
-        snprintf(date_str, sizeof(date_str), "%s %d, %d", mo_en[now.month - 1], now.day_of_month, now.year);
-        const char *wd = wd_en[now.day_of_week - 1];
+        const char *mo_s = esphome::inkapp::i18n::month(L, now.month);
+        if (L == 4 || L == 5) snprintf(date_str, sizeof(date_str), "%d年%d月%d日", now.year, now.month, now.day_of_month);
+        else if (L == 3) snprintf(date_str, sizeof(date_str), "%d. %s %d", now.day_of_month, mo_s, now.year);
+        else if (L == 1 || L == 2) snprintf(date_str, sizeof(date_str), "%d %s %d", now.day_of_month, mo_s, now.year);
+        else snprintf(date_str, sizeof(date_str), "%s %d, %d", mo_s, now.day_of_month, now.year);
+        const char *wd = esphome::inkapp::i18n::weekday(L, now.day_of_week);
         const std::string wd_line = use_12h ? (std::string(wd) + " · " + ampm) : std::string(wd);
 
         // ---------- Pinned Note / To-Do: compact clock + card
@@ -2446,10 +2508,10 @@ display:
           zone(kx, ky, kw, kh, "app:notes:pin");
           // Footer bar
           rrect(m, fy0, BW - 2 * m, 70, 14, S);
-          std::string info = id(ha_mode) ? "Home Assistant" : "Standalone";
-          if (timer_running) info = std::string("Timer: ") + to_string((timer_sec + 59) / 60) + " min";
+          std::string info = id(ha_mode) ? TR(esphome::inkapp::i18n::CLK_HA) : TR(esphome::inkapp::i18n::CLK_SOLO);
+          if (timer_running) info = std::string(TR(esphome::inkapp::i18n::CLK_TIMER)) + ": " + to_string((timer_sec + 59) / 60) + " min";
           else if (pomo_running) info = std::string(pomo_name) + ": " + to_string((pomo_sec + 59) / 60) + " min";
-          std::string right = std::string("Battery ") + bat_s + " · Tap for Menu";
+          std::string right = std::string(TR(esphome::inkapp::i18n::CLK_BATTERY)) + " " + bat_s + " · " + TR(esphome::inkapp::i18n::CLK_TAP_MENU);
           if (portrait) {
             it.print(BW / 2, fy0 + 22, id(f_medium), W, TextAlign::CENTER, info.c_str());
             it.print(BW / 2, fy0 + 50, id(f_small), W, TextAlign::CENTER, right.c_str());
@@ -2516,10 +2578,10 @@ display:
         // Footer bar (2 lines in portrait to prevent any overlap)
         const int fy = BH - 84;
         rrect(m, fy, BW - 2 * m, 70, 14, S);
-        std::string info = id(ha_mode) ? "Home Assistant" : "Standalone";
-        if (timer_running) info = std::string("Timer: ") + to_string((timer_sec + 59) / 60) + " min";
+        std::string info = id(ha_mode) ? TR(esphome::inkapp::i18n::CLK_HA) : TR(esphome::inkapp::i18n::CLK_SOLO);
+        if (timer_running) info = std::string(TR(esphome::inkapp::i18n::CLK_TIMER)) + ": " + to_string((timer_sec + 59) / 60) + " min";
         else if (pomo_running) info = std::string(pomo_name) + ": " + to_string((pomo_sec + 59) / 60) + " min";
-        std::string right = std::string("Battery ") + bat_s + " · Tap for Menu";
+        std::string right = std::string(TR(esphome::inkapp::i18n::CLK_BATTERY)) + " " + bat_s + " · " + TR(esphome::inkapp::i18n::CLK_TAP_MENU);
         if (portrait) {
           it.print(BW / 2, fy + 22, id(f_medium), W, TextAlign::CENTER, info.c_str());
           it.print(BW / 2, fy + 50, id(f_small), W, TextAlign::CENTER, right.c_str());
@@ -2533,14 +2595,15 @@ display:
       // ---------- Top Header Bar (auto-fit title so it never overlaps clock/battery/lock) ----------
       const char *title = "Parchment OS";
       switch (sn) {
-        case 1: title = "Menu"; break;
-        case 7: title = "Music"; break;
-        case 11: title = "Timer"; break;
-        case 14: title = "Apps"; break;
-        case 15: title = "Files via Wi-Fi"; break;
-        case 16: title = "Settings"; break;
-        case 17: title = "Parchment OS · Guide"; break;
-        case 18: title = "Bluetooth Devices"; break;
+        case 1: title = TR(esphome::inkapp::i18n::HDR_MENU); break;
+        case 7: title = TR(esphome::inkapp::i18n::HDR_MUSIC); break;
+        case 11: title = TR(esphome::inkapp::i18n::HDR_TIMER); break;
+        case 14: title = TR(esphome::inkapp::i18n::HDR_APPS); break;
+        case 15: title = TR(esphome::inkapp::i18n::HDR_FILES); break;
+        case 16: title = TR(esphome::inkapp::i18n::HDR_SETTINGS); break;
+        case 17: title = TR(esphome::inkapp::i18n::HDR_GUIDE); break;
+        case 18: title = TR(esphome::inkapp::i18n::HDR_BT); break;
+        case 19: title = TR(esphome::inkapp::i18n::HDR_LANGUAGE); break;
       }
       const int hdr_h = portrait ? 80 : 64;
       esphome::inkapp::fast_fill(it, 0, 0, BW, hdr_h, S);
@@ -2564,10 +2627,11 @@ display:
         case 1: {
           struct M { const char *icon; std::string name, status; bool inv; std::string cmd; };
           std::vector<M> ms;
+          using K = esphome::inkapp::i18n::Key;
           if (id(ha_mode)) {
-            ms.push_back({"\U000F02DC", "Smart Home", "Home Assistant", false, "app:dashboard:ha"});
+            ms.push_back({"\U000F02DC", TR(K::MM_SMART_HOME), TR(K::CLK_HA), false, "app:dashboard:ha"});
             {
-              std::string m_st = "Media Player";
+              std::string m_st = TR(K::MM_MEDIA_PLAYER);
               bool m_play = false;
               if (id(ha_music).has_state()) {
                 std::string ms2 = id(ha_music).state;
@@ -2578,15 +2642,15 @@ display:
                 if (!mf[2].empty()) m_st = mf[2];
                 m_play = (mf[1] == "playing");
               }
-              ms.push_back({"\U000F075A", "Music", m_st, m_play, "page:7"});
+              ms.push_back({"\U000F075A", TR(K::MM_MUSIC), m_st, m_play, "page:7"});
             }
           }
-          ms.push_back({"\U000F051B", "Timer", timer_running ? (to_string((timer_sec + 59) / 60) + " min") : (pomo_running ? std::string(pomo_name) : std::string("Pomodoro")), timer_running || pomo_running, "page:11"});
-          ms.push_back({"\U000F0479", "SD Card", "Books & Files", false, "app:sdcard"});
-          ms.push_back({"\U000F003B", "Apps", to_string((int) id(apps).apps().size()) + " Apps", false, "page:14"});
-          ms.push_back({"\U000F039A", "Notes", "Writedeck & To-Do", false, "app:notes"});
-          ms.push_back({"\U000F02E9", "Gallery", "Photo Frame", false, "app:dashboard:gallery"});
-          ms.push_back({"\U000F0493", "Settings", id(ha_mode) ? "Mode: HA" : "Mode: Solo", false, "page:16"});
+          ms.push_back({"\U000F051B", TR(K::MM_TIMER), timer_running ? (to_string((timer_sec + 59) / 60) + " min") : (pomo_running ? std::string(pomo_name) : std::string(TR(K::MM_POMODORO))), timer_running || pomo_running, "page:11"});
+          ms.push_back({"\U000F0479", TR(K::MM_SD_CARD), TR(K::MM_BOOKS_FILES), false, "app:sdcard"});
+          ms.push_back({"\U000F003B", TR(K::MM_APPS), to_string((int) id(apps).apps().size()) + " " + TR(K::MM_APPS), false, "page:14"});
+          ms.push_back({"\U000F039A", TR(K::MM_NOTES), TR(K::MM_NOTES_SUB), false, "app:notes"});
+          ms.push_back({"\U000F02E9", TR(K::MM_GALLERY), TR(K::MM_PHOTO_FRAME), false, "app:dashboard:gallery"});
+          ms.push_back({"\U000F0493", TR(K::MM_SETTINGS), id(ha_mode) ? TR(K::QB_MODE_HA) : TR(K::QB_MODE_SOLO), false, "page:16"});
 
           const auto &shelf = id(apps).shelf();
           const int cols = portrait ? 3 : 6, rows = (int) ((ms.size() + cols - 1) / cols);
@@ -2807,11 +2871,12 @@ display:
         case 11: {
           const int th = 46, tw3 = (BW - 2 * m - 2 * gap) / 3;
           const int tmod = id(timer_done) ? 0 : id(timer_mode);
-          button_text(m, top, tw3, th, "Timer", tmod == 0);
+          using K = esphome::inkapp::i18n::Key;
+          button_text(m, top, tw3, th, TR(K::TM_TIMER), tmod == 0);
           zone(m, top, tw3, th, "tmode:0");
-          button_text(m + tw3 + gap, top, tw3, th, "Pomodoro", tmod == 1);
+          button_text(m + tw3 + gap, top, tw3, th, TR(K::TM_POMO), tmod == 1);
           zone(m + tw3 + gap, top, tw3, th, "tmode:1");
-          button_text(m + 2 * (tw3 + gap), top, tw3, th, "Alarm", tmod == 2);
+          button_text(m + 2 * (tw3 + gap), top, tw3, th, TR(K::TM_ALARM), tmod == 2);
           zone(m + 2 * (tw3 + gap), top, tw3, th, "tmode:2");
 
           const int y0 = top + th + gap, bh = portrait ? 66 : 56, r1 = y_end - 2 * bh - gap, ah = r1 - gap - y0;
@@ -2826,8 +2891,8 @@ display:
             int zy = y0 + (ah - 170) / 2;
             it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, wbuf.c_str());
             std::string wsub = id(alarm_active)
-              ? "Alarm ringing! Press OK"
-              : (id(alarm_on) ? "Alarm enabled" : "Alarm off");
+              ? TR(K::TM_ALARM_RING)
+              : (id(alarm_on) ? TR(K::TM_ALARM_ON) : TR(K::TM_ALARM_OFF));
             if (use_12h) wsub = std::string(ampm_of(id(alarm_hh))) + " · " + wsub;
             it.print(BW / 2, zy + 144, id(f_medium), fg, TextAlign::TOP_CENTER, wsub.c_str());
 
@@ -2838,7 +2903,7 @@ display:
               button_text(m + i * (bw + gap), r1, bw, bh, wl[i], false);
               zone(m + i * (bw + gap), r1, bw, bh, wc[i]);
             }
-            button_text(m, r2, BW - 2 * m, bh, id(alarm_on) ? "Turn Off" : "Turn On", inv);
+            button_text(m, r2, BW - 2 * m, bh, id(alarm_on) ? TR(K::TM_TURN_OFF) : TR(K::TM_TURN_ON), inv);
             zone(m, r2, BW - 2 * m, bh, "alarm:toggle");
           } else {
             const bool pomo = tmod == 1;
@@ -2848,14 +2913,14 @@ display:
               snprintf(mm_, sizeof(mm_), "%02d", pomo_sec / 60);
               snprintf(ss_, sizeof(ss_), "%02d", pomo_sec % 60);
               big_s = pomo_running ? to_string((pomo_sec + 59) / 60) : std::string(mm_) + ":" + ss_;
-              sub_s = std::string(pomo_name) + " · Round " + to_string(id(pomo_round)) + "/4";
-            } else if (id(timer_done)) { big_s = "00:00"; sub_s = "Time is up! Press OK"; }
-            else if (timer_running) { big_s = to_string((timer_sec + 59) / 60); sub_s = "minutes left"; }
+              sub_s = std::string(pomo_name) + " · " + TR(K::TM_ROUND) + " " + to_string(id(pomo_round)) + "/4";
+            } else if (id(timer_done)) { big_s = "00:00"; sub_s = TR(K::TM_DONE); }
+            else if (timer_running) { big_s = to_string((timer_sec + 59) / 60); sub_s = TR(K::TM_MIN_LEFT); }
             else {
               snprintf(mm_, sizeof(mm_), "%02d", timer_sec / 60);
               snprintf(ss_, sizeof(ss_), "%02d", timer_sec % 60);
               big_s = std::string(mm_) + ":" + ss_;
-              sub_s = "Press Start";
+              sub_s = TR(K::TM_PRESS_START);
             }
             const bool inv = id(timer_done) || (pomo && id(pomo_phase) != 0);
             if (inv) rrect(m, y0, BW - 2 * m, ah, 16, S);
@@ -2864,9 +2929,9 @@ display:
             it.print(BW / 2, zy, id(f_timer), fg, TextAlign::TOP_CENTER, big_s.c_str());
             it.print(BW / 2, zy + 144, id(f_medium), fg, TextAlign::TOP_CENTER, sub_s.c_str());
             if (pomo) {
-              button_text(m, r1, bw2, bh, "Skip", false); zone(m, r1, bw2, bh, "pomo:skip");
-              button_text(m + bw2 + gap, r1, bw2, bh, "Reset", false); zone(m + bw2 + gap, r1, bw2, bh, "pomo:reset");
-              button_text(m, r2, BW - 2 * m, bh, pomo_running ? "Pause" : "Start", true); zone(m, r2, BW - 2 * m, bh, "pomo:start");
+              button_text(m, r1, bw2, bh, TR(K::TM_SKIP), false); zone(m, r1, bw2, bh, "pomo:skip");
+              button_text(m + bw2 + gap, r1, bw2, bh, TR(K::TM_RESET), false); zone(m + bw2 + gap, r1, bw2, bh, "pomo:reset");
+              button_text(m, r2, BW - 2 * m, bh, pomo_running ? TR(K::TM_PAUSE) : TR(K::TM_START), true); zone(m, r2, BW - 2 * m, bh, "pomo:start");
             } else {
               const char *pl[] = {"-1 m", "+1 m", "+5 m", "+10 m"};
               const int pv[] = {-60, 60, 300, 600};
@@ -2875,8 +2940,8 @@ display:
                 button_text(m + i * (bw + gap), r1, bw, bh, pl[i], false);
                 zone(m + i * (bw + gap), r1, bw, bh, "timer:" + to_string(pv[i]));
               }
-              button_text(m, r2, bw2, bh, timer_running ? "Pause" : "Start", true); zone(m, r2, bw2, bh, "timer:start");
-              button_text(m + bw2 + gap, r2, bw2, bh, "Reset", false); zone(m + bw2 + gap, r2, bw2, bh, "timer:reset");
+              button_text(m, r2, bw2, bh, timer_running ? TR(K::TM_PAUSE) : TR(K::TM_START), true); zone(m, r2, bw2, bh, "timer:start");
+              button_text(m + bw2 + gap, r2, bw2, bh, TR(K::TM_RESET), false); zone(m + bw2 + gap, r2, bw2, bh, "timer:reset");
             }
           }
           break;
@@ -2915,11 +2980,12 @@ display:
             y += step_y;
           }
           const int ny = y_end - nav_h;
-          std::string pinfo = "Page " + to_string(id(app_page) + 1) + "/" + to_string(max_page + 1) + "  (" + to_string(total_apps) + " Apps)";
+          using K = esphome::inkapp::i18n::Key;
+          std::string pinfo = std::string(TR(K::APP_PAGE)) + " " + to_string(id(app_page) + 1) + "/" + to_string(max_page + 1) + "  (" + to_string(total_apps) + " " + TR(K::MM_APPS) + ")";
           it.print(m, ny + nav_h / 2, id(f_label), S, TextAlign::CENTER_LEFT, pinfo.c_str());
           if (max_page > 0) {
             const int bw_p = 94;
-            button_text(BW - m - bw_p, ny, bw_p, nav_h, "Next ›", false);
+            button_text(BW - m - bw_p, ny, bw_p, nav_h, TR(K::BTN_NEXT), false);
             zone(BW - m - bw_p, ny, bw_p, nav_h, "apppage:1");
           }
           break;
@@ -2928,7 +2994,7 @@ display:
         case 15: {
           const std::string ip = id(apps).local_ip();
           if (ip.empty()) {
-            it.print(BW / 2, top + 80, id(f_heading), S, TextAlign::TOP_CENTER, "No Wi-Fi");
+            it.print(BW / 2, top + 80, id(f_heading), S, TextAlign::TOP_CENTER, TR(esphome::inkapp::i18n::FILES_NO_WIFI));
             break;
           }
           const std::string url = "http://parchment-os.local/files";
@@ -2951,7 +3017,7 @@ display:
           rrect(qx - 8, qy - 8, qbox + 16, qbox + 16, 14, S);
           rrect(qx - 5, qy - 5, qbox + 10, qbox + 10, 12, W);
           it.qr_code(qx + qs * 2, qy + qs * 2, id(qr_files), S, qs);
-          it.print(tx, ty, id(f_heading), S, "File Manager & OTA");
+          it.print(tx, ty, id(f_heading), S, TR(esphome::inkapp::i18n::FILES_TITLE));
           auto *uf = pick_font(url, {id(f_medium), id(f_text_b), id(f_label)}, tw);
           it.print(tx, ty + 44, uf, S, fit_text(url, uf, tw).c_str());
           it.print(tx, ty + 82, id(f_text), S, ("IP: http://" + ip + "/files").c_str());
@@ -2994,8 +3060,9 @@ display:
             }
           };
 
+          using K = esphome::inkapp::i18n::Key;
           // Tab bar (3 uniform tabs, identical height & font in portrait and landscape)
-          draw_row_btns(top, th, {"General", "Clock", "Wireless"},
+          draw_row_btns(top, th, {TR(K::SET_TAB_GEN), TR(K::SET_TAB_CLK), TR(K::SET_TAB_WIRE)},
                         {st == 0, st == 1, st == 2}, {"stab:0", "stab:1", "stab:2"});
 
           // Hairline divider under tab bar
@@ -3017,60 +3084,60 @@ display:
           };
 
           if (st == 0) {
-            row_hdr(0, "MODE");
+            row_hdr(0, TR(K::SET_MODE));
             draw_row_btns(row_y(0) + lbl_h, bh,
-                          {"Standalone", "Home Assistant"},
+                          {TR(K::CLK_SOLO), TR(K::CLK_HA)},
                           {!id(ha_mode), id(ha_mode)},
                           {"mode:solo", "mode:ha"});
 
-            row_hdr(1, "ORIENTATION");
+            row_hdr(1, TR(K::SET_ORIENT));
             draw_row_btns(row_y(1) + lbl_h, bh,
-                          {"Auto On", "Auto Off", "Flip", "Calibrate"},
+                          {TR(K::SET_AUTO_ON), TR(K::SET_AUTO_OFF), TR(K::SET_FLIP), TR(K::SET_CALIB)},
                           {id(auto_rotate).state, !id(auto_rotate).state, false, false},
                           {"autorot:1", "autorot:0", "fliprot", "calrot"});
 
-            row_hdr(2, "HOME SCREEN LOGO");
+            row_hdr(2, TR(K::SET_LOGO_HDR));
             draw_row_btns(row_y(2) + lbl_h, bh,
-                          {"Show Logo", "Hide Logo"},
+                          {TR(K::SET_LOGO_SHOW), TR(K::SET_LOGO_HIDE)},
                           {id(show_logo), !id(show_logo)},
                           {"logo:1", "logo:0"});
 
-            row_hdr(3, "GHOSTING GUARD");
+            row_hdr(3, TR(K::SET_GHOST_HDR));
             draw_row_btns(row_y(3) + lbl_h, bh,
-                          {"Auto (12)", "Partial", "Clean Now"},
+                          {TR(K::SET_GHOST_AUTO), TR(K::SET_GHOST_PART), TR(K::SET_GHOST_NOW)},
                           {id(ghost_guard), !id(ghost_guard), false},
                           {"ghost:1", "ghost:0", "ghost:now"});
 
-            row_hdr(4, "HELP & SETUP");
+            row_hdr(4, TR(K::SET_LANG_HELP));
             draw_row_btns(row_y(4) + lbl_h, bh,
-                          {"Files & AI", "Guide", "Setup"},
+                          {std::string(esphome::inkapp::i18n::id_to_name(L)) + " ›", TR(K::SET_GUIDE), TR(K::SET_SETUP)},
                           {false, false, false},
-                          {"page:15", "page:17", "app:dashboard:setup"});
+                          {"page:19", "page:17", "app:dashboard:setup"});
           } else if (st == 1) {
             static const char *const TZ_NAMES[9] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET"};
             const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 9) ? id(tz_index) : 0;
 
-            row_hdr(0, "CLOCK DESIGN");
+            row_hdr(0, TR(K::SET_CLK_DESIGN));
             draw_row_btns(row_y(0) + lbl_h, bh,
-                          {"Classic", "Minimal", "Analog"},
+                          {TR(K::SET_CLK_CLASSIC), TR(K::SET_CLK_MINIMAL), TR(K::SET_CLK_ANALOG)},
                           {id(clock_style) == 0, id(clock_style) == 1, id(clock_style) == 2},
                           {"clockstyle:0", "clockstyle:1", "clockstyle:2"});
 
-            row_hdr(1, "TIME FORMAT");
+            row_hdr(1, TR(K::SET_TIME_FMT));
             draw_row_btns(row_y(1) + lbl_h, bh,
-                          {"12-Hour", "24-Hour"},
+                          {TR(K::SET_12H), TR(K::SET_24H)},
                           {use_12h, !use_12h},
                           {"timefmt:12", "timefmt:24"});
 
-            row_hdr(2, "TIME ZONE");
+            row_hdr(2, TR(K::SET_TIME_ZONE));
             draw_row_btns(row_y(2) + lbl_h, bh,
-                          {"‹ Prev", std::string("TZ: ") + TZ_NAMES[tz_i], "Next ›"},
+                          {TR(K::BTN_PREV), std::string("TZ: ") + TZ_NAMES[tz_i], TR(K::BTN_NEXT)},
                           {false, true, false},
                           {"tz:-1", "", "tz:1"});
 
-            row_hdr(3, "NIGHT MODE & SCHEDULE");
+            row_hdr(3, TR(K::SET_NIGHT_HDR));
             draw_row_btns(row_y(3) + lbl_h, bh,
-                          {id(night_enabled) ? "On" : "Off",
+                          {id(night_enabled) ? TR(K::SET_ON) : TR(K::SET_OFF),
                            use_12h ? "10p-6a" : "22-06",
                            use_12h ? "11p-6a" : "23-06",
                            use_12h ? "12a-7a" : "00-07"},
@@ -3081,9 +3148,9 @@ display:
                           {id(night_enabled) ? "night:0" : "night:1",
                            "nighttime:22:6", "nighttime:23:6", "nighttime:0:7"});
 
-            row_hdr(4, "NIGHT DISPLAY & WI-FI");
+            row_hdr(4, TR(K::SET_NIGHT_DISP));
             draw_row_btns(row_y(4) + lbl_h, bh,
-                          {"Logo", "Clock", "Sleep", id(night_wifi_off) ? "Wi-Fi Off" : "Wi-Fi On"},
+                          {TR(K::SET_ND_LOGO), TR(K::SET_ND_CLOCK), TR(K::SET_ND_SLEEP), id(night_wifi_off) ? TR(K::SET_ND_WIFI_OFF) : TR(K::SET_ND_WIFI_ON)},
                           {id(night_style) == 0, id(night_style) == 1, id(night_style) == 2, id(night_wifi_off)},
                           {"nightstyle:0", "nightstyle:1", "nightstyle:2", "nightwifi:toggle"});
           } else {
@@ -3091,38 +3158,39 @@ display:
             const std::string ip = id(apps).local_ip();
             const int rssi = id(apps).wifi_rssi();
             const bool ps = id(apps).wifi_power_save();
-            const char *q = rssi == 0 ? "" : (rssi >= -55 ? "Excellent" : (rssi >= -67 ? "Good" : (rssi >= -76 ? "Fair" : "Weak")));
+            const char *q = rssi == 0 ? "" : (rssi >= -55 ? TR(K::SET_Q_EXC) : (rssi >= -67 ? TR(K::SET_Q_GOOD) : (rssi >= -76 ? TR(K::SET_Q_FAIR) : TR(K::SET_Q_WEAK))));
             std::string wifi_info;
-            if (!id(apps).wifi_on()) wifi_info = "Wi-Fi is off";
-            else if (ip.empty()) wifi_info = "Connecting to Wi-Fi...";
+            if (!id(apps).wifi_on()) wifi_info = TR(K::SET_WIFI_OFF);
+            else if (ip.empty()) wifi_info = TR(K::SET_WIFI_CONN);
             else wifi_info = ip + " · " + std::to_string(rssi) + " dBm" + (q[0] ? std::string(" (") + q + ")" : "");
 
-            row_hdr(0, "WI-FI STATUS");
+            row_hdr(0, TR(K::SET_WIFI_STAT));
             card(m, row_y(0) + lbl_h, s_w, bh, false);
             auto *wf = pick_font(wifi_info, {id(f_medium), id(f_text_b), id(f_label)}, s_w - 20);
             it.print(m + s_w / 2, row_y(0) + lbl_h + bh / 2, wf, S, TextAlign::CENTER,
                      fit_text(wifi_info, wf, s_w - 20).c_str());
 
-            row_hdr(1, "WI-FI POWER & NETWORKS");
+            row_hdr(1, TR(K::SET_WIFI_PWR_HDR));
             draw_row_btns(row_y(1) + lbl_h, bh,
-                          {"Max Power", "Power Save", "Networks ›"},
+                          {TR(K::SET_PWR_MAX), TR(K::SET_PWR_SAVE), TR(K::SET_NETWORKS)},
                           {!ps, ps, false},
                           {"wifips:max", "wifips:save", "app:wifi"});
 
-            row_hdr(2, "BLUETOOTH (KEYBOARD / HID)");
+            row_hdr(2, TR(K::SET_BT_HDR));
             draw_row_btns(row_y(2) + lbl_h, bh,
-                          {"BT On", "BT Off", "Devices ›"},
+                          {TR(K::SET_BT_ON), TR(K::SET_BT_OFF), TR(K::SET_DEVICES)},
                           {id(bt_on), !id(bt_on), false},
                           {"bt:1", "bt:0", "page:18"});
 
-            row_hdr(3, "BLE FIRMWARE UPDATE (OTA)");
+            row_hdr(3, TR(K::SET_OTA_HDR));
             const bool ota_on = id(apps).ble_ota_active();
             std::string ota_stat = id(apps).ble_ota_status();
             const int ota_btn_w = std::max(140, s_w / 3);
+            const char *ota_lbl = ota_on ? TR(K::SET_OTA_STOP) : TR(K::SET_OTA_START);
             card(m, row_y(3) + lbl_h, ota_btn_w, bh, ota_on);
-            auto *of = pick_font(ota_on ? "Stop BLE OTA" : "Start BLE OTA", {id(f_text_b), id(f_label)}, ota_btn_w - 12);
+            auto *of = pick_font(ota_lbl, {id(f_text_b), id(f_label)}, ota_btn_w - 12);
             it.print(m + ota_btn_w / 2, row_y(3) + lbl_h + bh / 2, of, ota_on ? W : S, TextAlign::CENTER,
-                     ota_on ? "Stop BLE OTA" : "Start BLE OTA");
+                     fit_text(ota_lbl, of, ota_btn_w - 12).c_str());
             zone(m, row_y(3) + lbl_h, ota_btn_w, bh, "bleota:toggle");
             const int ota_sx = m + ota_btn_w + s_gap;
             const int ota_sw = m + s_w - ota_sx;
@@ -3131,9 +3199,9 @@ display:
             it.print(ota_sx + ota_sw / 2, row_y(3) + lbl_h + bh / 2, osf, S, TextAlign::CENTER,
                      fit_text(ota_stat, osf, ota_sw - 16).c_str());
 
-            row_hdr(4, "BATTERY & WEB TOOLS");
+            row_hdr(4, TR(K::SET_BAT_WEB));
             draw_row_btns(row_y(4) + lbl_h, bh,
-                          {id(deep_sleep_enabled) ? "Auto Sleep: On" : "Auto Sleep: Off", "Sleep Now", "Files & AI"},
+                          {id(deep_sleep_enabled) ? TR(K::SET_SLEEP_ON) : TR(K::SET_SLEEP_OFF), TR(K::SET_SLEEP_NOW), TR(K::SET_FILES_AI)},
                           {id(deep_sleep_enabled), false, false},
                           {"deepsleep:toggle", "deepsleep:now", "page:15"});
           }
@@ -3145,29 +3213,45 @@ display:
           const int card_h = y_end - top - 54;
           card(m, top, BW - 2 * m, card_h, false);
 
-          // Word-wrap helper for crisp multi-line text without truncation
+          // UTF-8 word/character-wrap helper (breaks cleanly on spaces for Latin & codepoints for CJK)
           auto draw_wrap = [&](int x, int y_start, int max_w, esphome::font::Font *f, const std::string &text, int line_h) -> int {
             std::string cur;
             size_t pos = 0;
             int cy = y_start;
+            auto flush_cjk = [&](const std::string &w) {
+              size_t i = 0;
+              while (i < w.size()) {
+                unsigned char c = (unsigned char) w[i];
+                size_t clen = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+                if (i + clen > w.size()) clen = w.size() - i;
+                std::string ch = w.substr(i, clen);
+                if (!cur.empty() && text_w(cur + ch, f) > max_w) {
+                  it.print(x, cy, f, S, cur.c_str());
+                  cy += line_h;
+                  cur = ch;
+                } else {
+                  cur += ch;
+                }
+                i += clen;
+              }
+            };
             while (pos < text.size()) {
               size_t sp = text.find(' ', pos);
               std::string word = (sp == std::string::npos) ? text.substr(pos) : text.substr(pos, sp - pos);
               std::string cand = cur.empty() ? word : (cur + " " + word);
-              if (!cur.empty() && text_w(cand, f) > max_w) {
-                it.print(x, cy, f, S, cur.c_str());
-                cy += line_h;
-                cur = word;
-              } else {
+              if (text_w(cand, f) <= max_w) {
                 cur = cand;
+              } else if (text_w(word, f) > max_w) {
+                if (!cur.empty()) { cur += " "; }
+                flush_cjk(word);
+              } else {
+                if (!cur.empty()) { it.print(x, cy, f, S, cur.c_str()); cy += line_h; }
+                cur = word;
               }
               if (sp == std::string::npos) break;
               pos = sp + 1;
             }
-            if (!cur.empty()) {
-              it.print(x, cy, f, S, cur.c_str());
-              cy += line_h;
-            }
+            if (!cur.empty()) { it.print(x, cy, f, S, cur.c_str()); cy += line_h; }
             return cy;
           };
 
@@ -3198,62 +3282,63 @@ display:
 
           const int lh = 23;
           const int pg = 6;
+          using K = esphome::inkapp::i18n::Key;
           if (p == 0) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "1. Gestures & Controls", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe bottom -> up: Back to Menu", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe top -> down: Quick Bar (Wi-Fi, BT, Sleep)", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe left / right: Cycle pages", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Up / Down buttons: Cycle pages (or scroll in apps)", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• OK button: Touch lock (in apps: tap=OK, hold=Back)", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H1), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B1A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B1B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B1C), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B1D), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B1E), lh);
           } else if (p == 1) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "2. Settings: General", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Mode: Standalone (solo) or Home Assistant.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Orientation: Auto On/Off, Flip 180°, or Calibrate.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Logo: Show or hide Parchment OS logo on Clock.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Ghosting Guard: Auto full clean every 12 draws, Partial only, or Clean Now.", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Help & Setup: Files QR, this Guide, or Setup wizard.", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H2), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B2A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B2B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B2C), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B2D), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B2E), lh);
           } else if (p == 2) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "3. Settings: Clock & Night", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Clock Design: Classic, Minimal, or Analog face.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Time Format: Switch 12-Hour or 24-Hour anytime.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Time Zone: PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Night Mode: Dims display during chosen hours (22-06, 23-06, or 00-07).", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Night Display & Wi-Fi: Logo/Clock/Sleep; Wi-Fi Off cuts overnight radio drain.", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H3), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B3A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B3B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B3C), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B3D), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B3E), lh);
           } else if (p == 3) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "4. Settings: Wireless & Battery", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi: Power Save (default, sleeps between beacons, auto-boosts on transfers) vs Max Power.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Bluetooth: Off by default. Turn on only to pair a BLE keyboard (Devices ›).", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA: Starts 'Parchment-OTA' for wireless updates via ble-ota.html.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Auto Sleep: Sleeps after 5m idle, wakes every 15m (or on OK/Up/Down).", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Sleep Now: Immediate deep sleep until a button press.", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H4), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B4A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B4B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B4C), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B4D), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B4E), lh);
           } else if (p == 4) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "5. Notes, Voice & Bluetooth", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Notes opens Writedeck & To-Do; tap items to check [X].", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Voice Notes records up to 30s to OpenAI, Gemini, or Claude.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Set API keys & models in browser at /files (stored in NVS only).", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Tip: Pair a BLE keyboard in Wireless -> Devices ›.", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H5), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B5A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B5B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B5C), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B5D), lh);
           } else if (p == 5) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "6. Files, HA & Updates", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Files & AI setup: http://parchment-os.local/files", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi OTA update: http://parchment-os.local/ (.ota.bin)", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA update: Wireless -> Start BLE OTA + ble-ota.html", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H6), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B6A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B6B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B6C), lh) + pg;
             draw_wrap(text_x, ty, text_w_max, id(f_label), "PARCHMENT OS · based on Inkotope", 22);
           } else if (p == 6) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "7. Dashboard (dashboard.json) & AI", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 1. Grab /dashboard.json via browser (parchment-os.local/files) as template.", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 2. Ask an AI (e.g. Gemini/Claude): 'Adapt this dashboard.json for my rooms, sensors & widgets.'", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 3. Upload the updated JSON back to SD card - instant update, no coding needed!", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H7), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B7A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B7B), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B7C), lh);
           } else {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "8. Open Source Licenses", 32) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Licenses: MIT License & Apache-2.0", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Built on: ESPHome, Lua & OSS libs", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Original base: Inkotope by atomlabor.de (MIT)", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), TR(K::GD_H8), 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B8A), lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B8B), lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), TR(K::GD_B8C), lh);
           }
           const int by_t = y_end - 44;
-          it.print(m, by_t + 12, id(f_label), S, ("Section " + to_string(p + 1) + "/8").c_str());
-          button_text(BW - m - 230, by_t, 108, 44, "‹ Prev", false);
+          it.print(m, by_t + 12, id(f_label), S, (std::string(TR(K::GD_SEC)) + " " + to_string(p + 1) + "/8").c_str());
+          button_text(BW - m - 230, by_t, 108, 44, TR(K::BTN_PREV), false);
           zone(BW - m - 230, by_t, 108, 44, "guidepage:-1");
-          button_text(BW - m - 112, by_t, 112, 44, "Next ›", false);
+          button_text(BW - m - 112, by_t, 112, 44, TR(K::BTN_NEXT), false);
           zone(BW - m - 112, by_t, 112, 44, "guidepage:1");
           break;
         }
@@ -3261,15 +3346,16 @@ display:
         case 18: {
           const int bw3 = (BW - 2 * m - 2 * gap) / 3;
           const int th = 42;
-          button_text(m, top, bw3, th, id(bt_on) ? "BT: On" : "BT: Off", id(bt_on));
+          using K = esphome::inkapp::i18n::Key;
+          button_text(m, top, bw3, th, id(bt_on) ? TR(K::SET_BT_ON) : TR(K::SET_BT_OFF), id(bt_on));
           zone(m, top, bw3, th, id(bt_on) ? "bt:0" : "bt:1");
-          button_text(m + bw3 + gap, top, bw3, th, id(ble_scanning) ? "Scanning..." : "Scan", id(ble_scanning));
+          button_text(m + bw3 + gap, top, bw3, th, id(ble_scanning) ? TR(K::BT_SCANNING) : TR(K::BT_SCAN), id(ble_scanning));
           zone(m + bw3 + gap, top, bw3, th, "btscan:1");
-          button_text(m + 2 * (bw3 + gap), top, bw3, th, "‹ Settings", false);
+          button_text(m + 2 * (bw3 + gap), top, bw3, th, TR(K::BT_BACK_SET), false);
           zone(m + 2 * (bw3 + gap), top, bw3, th, "page:16");
 
           int y = top + th + 10;
-          std::string st_line = "Status: " + id(bt_status);
+          std::string st_line = std::string(TR(K::BT_STATUS_PREFIX)) + id(bt_status);
           it.print(m, y, id(f_label), S, fit_text(st_line, id(f_label), BW - 2 * m).c_str());
           y += 24;
 
@@ -3277,9 +3363,9 @@ display:
           if (n_dev == 0) {
             card(m, y, BW - 2 * m, y_end - y - 6, false);
             std::string hint = !id(bt_on)
-              ? "Bluetooth is off. Tap 'BT: Off' or 'Scan' above."
-              : (id(ble_scanning) ? "Scanning for BLE keyboards & devices..."
-                                  : "No devices found. Tap 'Scan'.");
+              ? TR(K::BT_HINT_OFF)
+              : (id(ble_scanning) ? TR(K::BT_HINT_SCAN)
+                                  : TR(K::BT_HINT_NONE));
             it.print(BW / 2, y + (y_end - y) / 2, id(f_text), S, TextAlign::CENTER, fit_text(hint, id(f_text), BW - 2 * m - 24).c_str());
           } else {
             const int max_vis = portrait ? 8 : 5;
@@ -3294,6 +3380,34 @@ display:
               y += step_d;
             }
           }
+          break;
+        }
+        // ======================= Page 19: Language Selector =======================
+        case 19: {
+          using K = esphome::inkapp::i18n::Key;
+          it.print(m, top + 6, id(f_text), S, fit_text(TR(K::LANG_HINT), id(f_text), BW - 2 * m).c_str());
+          const int cols = portrait ? 2 : 3;
+          const int rows = portrait ? 3 : 2;
+          const int lg = 14;
+          const int gy = top + 40;
+          const int bot_bh = 46;
+          const int avail_h = y_end - bot_bh - 14 - gy;
+          const int gw = (BW - 2 * m - (cols - 1) * lg) / cols;
+          const int gh = std::min(100, (avail_h - (rows - 1) * lg) / rows);
+          for (int i = 0; i < esphome::inkapp::i18n::LANG_COUNT; i++) {
+            const int c = i % cols;
+            const int r = i / cols;
+            const int lx = m + c * (gw + lg);
+            const int ly = gy + r * (gh + lg);
+            const bool sel = (L == i);
+            card(lx, ly, gw, gh, sel);
+            const std::string lbl = sel ? (std::string("• ") + esphome::inkapp::i18n::id_to_name(i) + " •") : std::string(esphome::inkapp::i18n::id_to_name(i));
+            auto *lf = pick_font(lbl, {id(f_heading), id(f_medium), id(f_text_b)}, gw - 16);
+            it.print(lx + gw / 2, ly + gh / 2, lf, sel ? W : S, TextAlign::CENTER, lbl.c_str());
+            zone(lx, ly, gw, gh, "lang:" + to_string(i));
+          }
+          button_text(m, y_end - bot_bh, BW - 2 * m, bot_bh, TR(K::BT_BACK_SET), false);
+          zone(m, y_end - bot_bh, BW - 2 * m, bot_bh, "page:16");
           break;
         }
       }

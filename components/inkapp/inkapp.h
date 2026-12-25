@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "inkapp_lua.h"
+#include "inkapp_i18n.h"
 
 #ifdef USE_ESP32
 #include <esp_heap_caps.h>

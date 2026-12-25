@@ -36,7 +36,7 @@ jobs:
           path: |
             ~/.platformio
             .esphome
-          key: esphome-2026.11.2-${{ hashFiles('parchment-os.yaml', 'components/**') }}
+          key: esphome-2026.11.2-${{ hashFiles('parchment-os.yaml', 'components/**', 'fonts/**') }}
           restore-keys: esphome-2026.11.2-
 
       - name: Install ESPHome
