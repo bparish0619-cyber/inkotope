@@ -20,6 +20,7 @@ esphome:
     - <esp_http_server.h>
     - <cstdio>
     - <cmath>
+    - <algorithm>
     - <sys/stat.h>
     - <esp_bt.h>
     - <esp_bt_main.h>
@@ -133,6 +134,14 @@ esphome:
               const std::string lc = id(apps).pref_get("lang");
               if (!lc.empty()) id(ui_lang) = esphome::inkapp::i18n::code_to_id(lc);
               else id(apps).pref_set("lang", esphome::inkapp::i18n::id_to_code(id(ui_lang)));
+            }
+            if (id(apps).pref_get("pwr_def_v2") != "1") {
+              id(apps).wifi_set_power_save(true);
+              id(wifi_power_save_switch).publish_state(true);
+              id(deep_sleep_enabled) = true;
+              id(deep_sleep_switch).publish_state(true);
+              id(apps).pref_set("pwr_def_v2", "1");
+              ESP_LOGI("pwr", "Applied v2.4.0 default migration: Wi-Fi Power Save=ON, Auto Sleep=ON");
             }
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
@@ -328,7 +337,7 @@ globals:
   - {id: show_logo, type: bool, restore_value: true, initial_value: "true"}
   - {id: clock_style, type: int, restore_value: true, initial_value: "0"}
   - {id: clock_12h, type: bool, restore_value: true, initial_value: "true"}
-  - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0=PT,1=MT,2=CT,3=ET,4=AZ,5=AK,6=HI,7=UTC,8=CET
+  - {id: tz_index, type: int, restore_value: true, initial_value: "0"}  # 0..8 US/UTC/CET (legacy), 9..17 AT/BRT/GMT/EET/IST/CST+8/JST/AEST/NZST
   - {id: ui_lang, type: int, restore_value: true, initial_value: "0"}   # 0=en,1=es,2=fr,3=de,4=ja,5=zh
   - {id: bat_ok, type: bool, initial_value: "false"}
   - {id: bat_ext_pwr, type: bool, initial_value: "false"}
@@ -433,42 +442,44 @@ font:
       - file: "fonts/parchment_cjk_jp.otf"
         glyphs: [
           "\u3001", "\u3002", "\u300C", "\u300D", "\u3042", "\u3044", "\u3046", "\u304A", "\u304B", "\u304C", "\u304D", "\u304E", "\u304F", "\u3050", "\u3051", "\u3053",
-          "\u3055", "\u3057", "\u3058", "\u3059", "\u305B", "\u305D", "\u305F", "\u3060", "\u3064", "\u3066", "\u3067", "\u3068", "\u306A", "\u306B", "\u306E", "\u306F",
-          "\u3078", "\u3079", "\u307E", "\u307F", "\u3081", "\u3082", "\u3084", "\u3088", "\u3089", "\u308A", "\u308B", "\u3092", "\u3093", "\u30A1", "\u30A2", "\u30A3",
-          "\u30A4", "\u30A6", "\u30A8", "\u30A9", "\u30AA", "\u30AB", "\u30AC", "\u30AD", "\u30AE", "\u30AF", "\u30B0", "\u30B2", "\u30B4", "\u30B6", "\u30B7", "\u30B8",
-          "\u30B9", "\u30BB", "\u30BD", "\u30BE", "\u30BF", "\u30C0", "\u30C1", "\u30C3", "\u30C4", "\u30C6", "\u30C7", "\u30C8", "\u30C9", "\u30CA", "\u30CB", "\u30CD",
-          "\u30CE", "\u30D0", "\u30D5", "\u30D7", "\u30D8", "\u30DA", "\u30DB", "\u30DC", "\u30DD", "\u30DE", "\u30DF", "\u30E0", "\u30E1", "\u30E2", "\u30E3", "\u30E4",
-          "\u30E5", "\u30E7", "\u30E9", "\u30EA", "\u30EB", "\u30EC", "\u30ED", "\u30EF", "\u30F3", "\u30FB", "\u30FC", "\u4E00", "\u4E0A", "\u4E0B", "\u4E0D", "\u4E2D",
-          "\u4ECA", "\u4F11", "\u4F5C", "\u4FDD", "\u4FE1", "\u505C", "\u50CF", "\u5145", "\u5148", "\u5165", "\u51FA", "\u5206", "\u5207", "\u521D", "\u523B", "\u524D",
-          "\u529B", "\u52B9", "\u52D5", "\u5358", "\u5373", "\u539F", "\u53BB", "\u53CD", "\u53D6", "\u53EF", "\u53F3", "\u540C", "\u5411", "\u56DE", "\u56FA", "\u5727",
-          "\u5728", "\u5747", "\u57FA", "\u58F0", "\u5909", "\u591C", "\u5927", "\u597D", "\u59CB", "\u5B58", "\u5B9A", "\u5BFE", "\u5C4B", "\u5DE6", "\u5E30", "\u5E38",
-          "\u5E73", "\u5E74", "\u5EA6", "\u5F0F", "\u5F31", "\u5F62", "\u5F97", "\u5FA9", "\u614B", "\u6210", "\u623B", "\u629E", "\u62BC", "\u63A5", "\u63A8", "\u64CD",
-          "\u653E", "\u65B0", "\u65E2", "\u65E5", "\u6620", "\u6642", "\u666E", "\u66F4", "\u66FF", "\u6700", "\u6708", "\u6709", "\u671F", "\u672A", "\u672C", "\u6821",
-          "\u691C", "\u697D", "\u69CB", "\u6A19", "\u6B21", "\u6B62", "\u6B63", "\u6B8B", "\u6BCE", "\u6C60", "\u6D88", "\u6E29", "\u6E2C", "\u6E80", "\u6E96", "\u7121",
-          "\u72B6", "\u72EC", "\u73FE", "\u7406", "\u7528", "\u753B", "\u7701", "\u77ED", "\u793A", "\u79D2", "\u7B56", "\u7BA1", "\u7BC0", "\u7D04", "\u7D22", "\u7D66",
-          "\u7D9A", "\u7DDA", "\u7DE8", "\u81EA", "\u822C", "\u826F", "\u8868", "\u898B", "\u8A00", "\u8A08", "\u8A2D", "\u8A9E", "\u8AAD", "\u8CBB", "\u8EE2", "\u9001",
-          "\u901A", "\u9078", "\u90E8", "\u9332", "\u9577", "\u9589", "\u958B", "\u9593", "\u96C6", "\u96FB", "\u975E", "\u9762", "\u97F3", "\uFF01", "\uFF08", "\uFF09",
-          "\uFF1A"
+          "\u3055", "\u3057", "\u3058", "\u3059", "\u305B", "\u305D", "\u305F", "\u3060", "\u3063", "\u3064", "\u3066", "\u3067", "\u3068", "\u306A", "\u306B", "\u306E",
+          "\u306F", "\u3078", "\u3079", "\u307E", "\u307F", "\u3081", "\u3082", "\u3084", "\u3088", "\u3089", "\u308A", "\u308B", "\u3092", "\u3093", "\u30A1", "\u30A2",
+          "\u30A3", "\u30A4", "\u30A6", "\u30A8", "\u30A9", "\u30AA", "\u30AB", "\u30AC", "\u30AD", "\u30AE", "\u30AF", "\u30B0", "\u30B2", "\u30B4", "\u30B6", "\u30B7",
+          "\u30B8", "\u30B9", "\u30BB", "\u30BD", "\u30BE", "\u30BF", "\u30C0", "\u30C1", "\u30C3", "\u30C4", "\u30C6", "\u30C7", "\u30C8", "\u30C9", "\u30CA", "\u30CB",
+          "\u30CD", "\u30CE", "\u30D0", "\u30D1", "\u30D5", "\u30D7", "\u30D8", "\u30DA", "\u30DB", "\u30DC", "\u30DD", "\u30DE", "\u30DF", "\u30E0", "\u30E1", "\u30E2",
+          "\u30E3", "\u30E4", "\u30E5", "\u30E7", "\u30E9", "\u30EA", "\u30EB", "\u30EC", "\u30ED", "\u30EF", "\u30F3", "\u30FB", "\u30FC", "\u4E00", "\u4E0A", "\u4E0B",
+          "\u4E0D", "\u4E16", "\u4E2D", "\u4ECA", "\u4ED8", "\u4F11", "\u4F5C", "\u4FDD", "\u4FE1", "\u505C", "\u50CF", "\u5145", "\u5148", "\u5165", "\u51FA", "\u5206",
+          "\u5207", "\u521D", "\u523B", "\u524D", "\u529B", "\u52B9", "\u52D5", "\u5358", "\u5373", "\u539F", "\u53BB", "\u53CD", "\u53D6", "\u53EF", "\u53F3", "\u540C",
+          "\u540D", "\u5411", "\u56DE", "\u56FA", "\u5727", "\u5728", "\u5730", "\u5747", "\u57DF", "\u57FA", "\u58F0", "\u5909", "\u591C", "\u5927", "\u597D", "\u59CB",
+          "\u5B57", "\u5B58", "\u5B9A", "\u5BFE", "\u5C4B", "\u5DE6", "\u5E30", "\u5E38", "\u5E73", "\u5E74", "\u5EA6", "\u5F0F", "\u5F31", "\u5F62", "\u5F97", "\u5FA9",
+          "\u614B", "\u6210", "\u623B", "\u629E", "\u62BC", "\u63A5", "\u63A8", "\u64CD", "\u653E", "\u6570", "\u6587", "\u65B0", "\u65E2", "\u65E5", "\u6620", "\u663C",
+          "\u6642", "\u666E", "\u66F4", "\u66FF", "\u6700", "\u6708", "\u6709", "\u671F", "\u672A", "\u672C", "\u6821", "\u691C", "\u697D", "\u69CB", "\u6A19", "\u6B21",
+          "\u6B62", "\u6B63", "\u6B8B", "\u6BCE", "\u6C60", "\u6D88", "\u6E29", "\u6E2C", "\u6E80", "\u6E96", "\u7121", "\u72B6", "\u72EC", "\u73FE", "\u7406", "\u7528",
+          "\u753B", "\u754C", "\u756A", "\u76E4", "\u7701", "\u77ED", "\u793A", "\u79D2", "\u7A2E", "\u7B56", "\u7BA1", "\u7BC0", "\u7D04", "\u7D22", "\u7D30", "\u7D66",
+          "\u7D9A", "\u7DDA", "\u7DE8", "\u81EA", "\u822C", "\u826F", "\u82F1", "\u8868", "\u898B", "\u8A00", "\u8A08", "\u8A2D", "\u8A9E", "\u8AAD", "\u8CBB", "\u8CBC",
+          "\u8EE2", "\u9001", "\u901A", "\u9078", "\u90E8", "\u91DD", "\u9332", "\u9577", "\u9589", "\u958B", "\u9593", "\u96C6", "\u96FB", "\u975E", "\u9762", "\u97F3",
+          "\u985E", "\u98A8", "\uFF01", "\uFF08", "\uFF09", "\uFF0B", "\uFF1A"
         ]
       - file: "fonts/parchment_cjk_sc.otf"
         glyphs: [
-          "\u4E09", "\u4E0E", "\u4E3B", "\u4E4B", "\u4E50", "\u4E66", "\u4E86", "\u4E88", "\u4E8C", "\u4E8E", "\u4E94", "\u4EAE", "\u4EC5", "\u4ECE", "\u4EE5", "\u4EEA",
-          "\u4EF6", "\u4F20", "\u4F30", "\u4F53", "\u4F59", "\u4F60", "\u4F73", "\u4F7F", "\u4F9B", "\u5099", "\u5168", "\u516D", "\u5173", "\u5177", "\u5178", "\u5185",
-          "\u518C", "\u518D", "\u5199", "\u51C6", "\u51FB", "\u5212", "\u5230", "\u5236", "\u5237", "\u5269", "\u529E", "\u529F", "\u52A0", "\u52A8", "\u52A9", "\u52BF",
-          "\u533A", "\u5355", "\u5357", "\u5361", "\u538B", "\u53D1", "\u5408", "\u540E", "\u542F", "\u548C", "\u54CD", "\u5524", "\u5668", "\u56DB", "\u56FE", "\u571F",
-          "\u5907", "\u5929", "\u5B57", "\u5B89", "\u5B8C", "\u5B9E", "\u5B9F", "\u5BB6", "\u5BB9", "\u5BC6", "\u5BF9", "\u5BFC", "\u5C01", "\u5C0F", "\u5C1A", "\u5C31",
-          "\u5C40", "\u5C45", "\u5C4F", "\u5DE5", "\u5DF2", "\u5E18", "\u5E2E", "\u5E55", "\u5E93", "\u5E94", "\u5F00", "\u5F55", "\u5F71", "\u5F80", "\u5F85", "\u5FBD",
-          "\u5FEB", "\u6001", "\u6027", "\u60C5", "\u6216", "\u623F", "\u624B", "\u6253", "\u626B", "\u627E", "\u62E9", "\u6301", "\u6307", "\u6309", "\u6362", "\u636E",
-          "\u6377", "\u63A7", "\u63CF", "\u6458", "\u64AD", "\u6539", "\u6548", "\u6570", "\u6587", "\u65B9", "\u65CB", "\u65E0", "\u65F6", "\u660E", "\u661F", "\u663E",
-          "\u665A", "\u667A", "\u6682", "\u66DC", "\u6728", "\u6781", "\u6807", "\u680F", "\u6837", "\u683C", "\u6846", "\u6A21", "\u6B22", "\u6B65", "\u6BB5", "\u6BCF",
-          "\u6C14", "\u6C17", "\u6C34", "\u6CA1", "\u6CD5", "\u6D41", "\u6D4B", "\u6D4F", "\u6DF1", "\u6DFB", "\u6E05", "\u6E08", "\u6E90", "\u6ED1", "\u6EDA", "\u6EE1",
-          "\u706B", "\u70B9", "\u7247", "\u7259", "\u73B0", "\u73ED", "\u751F", "\u7535", "\u756A", "\u767A", "\u7684", "\u76D8", "\u76F8", "\u7720", "\u786E", "\u7A0B",
-          "\u7A97", "\u7ACB", "\u7AD9", "\u7AE0", "\u7B14", "\u7B2C", "\u7B80", "\u7B97", "\u7C4D", "\u7D30", "\u7EA6", "\u7EBF", "\u7ECF", "\u7ED9", "\u7EDC", "\u7EE7",
-          "\u7EEA", "\u7EED", "\u7F51", "\u7F6E", "\u7FFB", "\u8017", "\u80FD", "\u81F4", "\u822A", "\u8272", "\u8282", "\u8304", "\u83DC", "\u84DD", "\u85CF", "\u884C",
-          "\u8981", "\u89C8", "\u89E6", "\u8A73", "\u8BA1", "\u8BA4", "\u8BA9", "\u8BB0", "\u8BB8", "\u8BBE", "\u8BC1", "\u8BE6", "\u8BED", "\u8BF7", "\u8C22", "\u8DF3",
-          "\u8F6C", "\u8F7D", "\u8F83", "\u8FBC", "\u8FC7", "\u8FCE", "\u8FD0", "\u8FD4", "\u8FDE", "\u9002", "\u9009", "\u904B", "\u904E", "\u914D", "\u9192", "\u91CD",
-          "\u91CF", "\u91D1", "\u9488", "\u949F", "\u94A5", "\u9501", "\u9502", "\u952E", "\u957F", "\u95ED", "\u95F2", "\u95F4", "\u95F9", "\u968F", "\u9690", "\u9875",
-          "\u9884", "\u989C", "\u9ED8", "\uFF0C"
+          "\u4E09", "\u4E0E", "\u4E2A", "\u4E3B", "\u4E4B", "\u4E50", "\u4E66", "\u4E86", "\u4E88", "\u4E8C", "\u4E8E", "\u4E94", "\u4EAE", "\u4EC5", "\u4ECE", "\u4EE5",
+          "\u4EEA", "\u4EF6", "\u4F20", "\u4F30", "\u4F53", "\u4F59", "\u4F60", "\u4F73", "\u4F7F", "\u4F9B", "\u5099", "\u5168", "\u516D", "\u5173", "\u5177", "\u5178",
+          "\u5185", "\u518C", "\u518D", "\u5199", "\u51C6", "\u51FB", "\u5212", "\u5230", "\u5236", "\u5237", "\u5269", "\u529E", "\u529F", "\u52A0", "\u52A8", "\u52A9",
+          "\u52BF", "\u533A", "\u5355", "\u5357", "\u5361", "\u5386", "\u538B", "\u53D1", "\u53E4", "\u53F7", "\u5408", "\u540E", "\u542F", "\u548C", "\u54CD", "\u5524",
+          "\u5668", "\u56DB", "\u56FE", "\u5706", "\u571F", "\u5907", "\u590D", "\u5929", "\u5B89", "\u5B8C", "\u5B9E", "\u5B9F", "\u5BB6", "\u5BB9", "\u5BC6", "\u5BF9",
+          "\u5BFC", "\u5C01", "\u5C0F", "\u5C1A", "\u5C31", "\u5C40", "\u5C45", "\u5C4F", "\u5DE5", "\u5DF2", "\u5E18", "\u5E2E", "\u5E55", "\u5E93", "\u5E94", "\u5F00",
+          "\u5F55", "\u5F71", "\u5F80", "\u5F85", "\u5FBD", "\u5FEB", "\u6001", "\u6027", "\u60C5", "\u6216", "\u623F", "\u624B", "\u6253", "\u626B", "\u627E", "\u62A5",
+          "\u62E9", "\u6301", "\u6307", "\u6309", "\u6362", "\u636E", "\u6377", "\u63A7", "\u63CF", "\u6458", "\u64AD", "\u6539", "\u6548", "\u65B9", "\u65CB", "\u65E0",
+          "\u65F6", "\u660E", "\u661F", "\u663E", "\u665A", "\u667A", "\u6682", "\u66DC", "\u6728", "\u673A", "\u6781", "\u6807", "\u680F", "\u6837", "\u683C", "\u6846",
+          "\u6A21", "\u6B22", "\u6B65", "\u6BB5", "\u6BCF", "\u6C14", "\u6C17", "\u6C34", "\u6CA1", "\u6CD5", "\u6D41", "\u6D4B", "\u6D4F", "\u6DF1", "\u6DFB", "\u6E05",
+          "\u6E08", "\u6E90", "\u6ED1", "\u6EDA", "\u6EE1", "\u706B", "\u70B9", "\u7247", "\u7259", "\u73B0", "\u73ED", "\u7403", "\u751F", "\u7535", "\u767A", "\u7684",
+          "\u76D8", "\u76F8", "\u7720", "\u7801", "\u786E", "\u79CD", "\u79F0", "\u7A0B", "\u7A97", "\u7ACB", "\u7AD9", "\u7AE0", "\u7B14", "\u7B2C", "\u7B80", "\u7B97",
+          "\u7C4D", "\u7C98", "\u7EA4", "\u7EA6", "\u7EBF", "\u7EC6", "\u7ECF", "\u7ED9", "\u7EDC", "\u7EE7", "\u7EEA", "\u7EED", "\u7EF4", "\u7F51", "\u7F6E", "\u7FFB",
+          "\u8017", "\u80FD", "\u81F4", "\u822A", "\u8272", "\u8282", "\u8304", "\u83DC", "\u84DD", "\u85CF", "\u884C", "\u8981", "\u89C8", "\u89E6", "\u8A73", "\u8BA1",
+          "\u8BA4", "\u8BA9", "\u8BB0", "\u8BB8", "\u8BBE", "\u8BC1", "\u8BE6", "\u8BED", "\u8BF7", "\u8C22", "\u8D34", "\u8DF3", "\u8F6C", "\u8F7D", "\u8F83", "\u8FBC",
+          "\u8FC7", "\u8FCE", "\u8FD0", "\u8FD4", "\u8FDE", "\u9002", "\u9009", "\u904B", "\u904E", "\u914D", "\u9192", "\u91CD", "\u91CF", "\u91D1", "\u9488", "\u949F",
+          "\u94A5", "\u94FE", "\u9501", "\u9502", "\u952E", "\u957F", "\u95ED", "\u95F2", "\u95F4", "\u95F9", "\u968F", "\u9690", "\u9875", "\u9884", "\u989C", "\u9ED8",
+          "\uFF0C"
         ]
   - {file: "gfonts://Inter@400", id: f_small, size: 17, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
   - {file: "gfonts://Inter@400", id: f_text, size: 19, glyphsets: [GF_Latin_Core], extras: *cjk_extras}
@@ -516,7 +527,7 @@ font:
     id: i_small
     size: 24
     glyphs: &mdi_glyphs [
-      "\U000F003B", "\U000F004D", "\U000F00EC", "\U000F012C", "\U000F0141", "\U000F0206",
+      "\U000F003B", "\U000F004D", "\U000F00EC", "\U000F00ED", "\U000F012C", "\U000F0141", "\U000F0206",
       "\U000F0297", "\U000F02DC", "\U000F033E", "\U000F039A", "\U000F0450", "\U000F0467",
       "\U000F0475", "\U000F0478", "\U000F0479", "\U000F0493", "\U000F051B", "\U000F057E",
       "\U000F0581", "\U000F05A9", "\U000F05AA", "\U000F075A", "\U000F0870", "\U000F02E9", "\U000F0594", "\U000F04AE", "\U000F040E", "\U000F04AD", "\U000F075E", "\U000F075D", "\U000F0B74", "\U000F0335", "\U000F0A7A", "\U000F058C", "\U000F0241", "\U000F05AE", "\U000F0595", "\U000F0A70", "\U000F04B9", "\U000F095F", "\U000F09A0", "\U000F050F", "\U000F00AC", "\U000F00E7", "\U000F00F0", "\U000F0336", "\U000F00AF", "\U000F00B1", "\U000F00B2"]
@@ -815,6 +826,9 @@ button:
 qr_code:
   - id: qr_files
     value: "http://parchment-os.local/files"
+    ecc: LOW
+  - id: qr_calendar
+    value: "http://parchment-os.local/calendar"
     ecc: LOW
 
 binary_sensor:
@@ -1553,18 +1567,27 @@ script:
           #ifdef USE_TIME_TIMEZONE
           using esphome::time::DSTRuleType;
           using esphome::time::ParsedTimezone;
-          static const ParsedTimezone TZS[9] = {
-            {8 * 3600, 7 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 0: PT
-            {7 * 3600, 6 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 1: MT
-            {6 * 3600, 5 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 2: CT
-            {5 * 3600, 4 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 3: ET
-            {7 * 3600, 7 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                               // 4: AZ (no DST)
-            {9 * 3600, 8 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},    // 5: AK
-            {10 * 3600, 10 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                             // 6: HI (no DST)
-            {0, 0, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                             // 7: UTC
-            {-1 * 3600, -2 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 5, 0}, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 5, 0}}, // 8: CET
+          static const ParsedTimezone TZS[18] = {
+            {8 * 3600, 7 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 0: PT (UTC-8/-7)
+            {7 * 3600, 6 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 1: MT (UTC-7/-6)
+            {6 * 3600, 5 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 2: CT (UTC-6/-5)
+            {5 * 3600, 4 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 3: ET (UTC-5/-4)
+            {7 * 3600, 7 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                  // 4: AZ (UTC-7)
+            {9 * 3600, 8 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 5: AK (UTC-9/-8)
+            {10 * 3600, 10 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                // 6: HI (UTC-10)
+            {0, 0, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                                // 7: UTC (+0)
+            {-1 * 3600, -2 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 5, 0}, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 5, 0}},    // 8: CET (UTC+1/+2)
+            {4 * 3600, 3 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 2, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 11, 1, 0}},       // 9: AT (UTC-4/-3)
+            {3 * 3600, 3 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                  // 10: BRT (UTC-3)
+            {0, -1 * 3600, {3600, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 5, 0}, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 5, 0}},             // 11: GMT/BST (UTC+0/+1)
+            {-2 * 3600, -3 * 3600, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 3, 5, 0}, {14400, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 5, 0}},   // 12: EET/EEST (UTC+2/+3)
+            {-19800, -19800, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                      // 13: IST (UTC+5:30)
+            {-8 * 3600, -8 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                // 14: CST+8 (UTC+8)
+            {-9 * 3600, -9 * 3600, {0, 0, DSTRuleType::NONE, 0, 0, 0}, {0, 0, DSTRuleType::NONE, 0, 0, 0}},                                // 15: JST (UTC+9)
+            {-10 * 3600, -11 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 10, 1, 0}, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 4, 1, 0}},  // 16: AEST/AEDT (UTC+10/+11)
+            {-12 * 3600, -13 * 3600, {7200, 0, DSTRuleType::MONTH_WEEK_DAY, 9, 5, 0}, {10800, 0, DSTRuleType::MONTH_WEEK_DAY, 4, 1, 0}},   // 17: NZST/NZDT (UTC+12/+13)
           };
-          static const char *const TZ_POSIX[9] = {
+          static const char *const TZ_POSIX[18] = {
             "PST8PDT,M3.2.0,M11.1.0",
             "MST7MDT,M3.2.0,M11.1.0",
             "CST6CDT,M3.2.0,M11.1.0",
@@ -1574,9 +1597,18 @@ script:
             "HST10",
             "UTC0",
             "CET-1CEST,M3.5.0,M10.5.0/3",
+            "AST4ADT,M3.2.0,M11.1.0",
+            "<-03>3",
+            "GMT0BST,M3.5.0/1,M10.5.0",
+            "EET-2EEST,M3.5.0/3,M10.5.0/4",
+            "IST-5:30",
+            "CST-8",
+            "JST-9",
+            "AEST-10AEDT,M10.1.0,M4.1.0/3",
+            "NZST-12NZDT,M9.5.0,M4.1.0/3",
           };
           int idx = id(tz_index);
-          if (idx < 0 || idx >= 9) { idx = 0; id(tz_index) = 0; }
+          if (idx < 0 || idx >= 18) { idx = 0; id(tz_index) = 0; }
           esphome::time::set_global_tz(TZS[idx]);
           static int last_tz = -1;
           if (last_tz != idx) {
@@ -1738,6 +1770,11 @@ script:
             else if (t[1] == "prev") id(clock_style) = (id(clock_style) + 5) % 6;
             else id(clock_style) = ((atoi(t[1].c_str()) % 6) + 6) % 6;
             redraw = true;
+          } else if (kind == "clkpick") {
+            id(clock_style) = ((atoi(t[1].c_str()) % 6) + 6) % 6;
+            id(settings_tab) = 1;
+            id(page) = 16;
+            redraw = true;
           } else if (kind == "timefmt") {
             id(clock_12h) = (t[1] == "12");
             id(apps).pref_set("clock_12h", id(clock_12h) ? "1" : "0");
@@ -1745,8 +1782,17 @@ script:
             redraw = true;
           } else if (kind == "tz") {
             int step = atoi(t[1].c_str());
-            id(tz_index) = ((id(tz_index) + step) % 9 + 9) % 9;
+            id(tz_index) = ((id(tz_index) + step) % 18 + 18) % 18;
             id(apply_timezone).execute();
+            redraw = true;
+          } else if (kind == "tzset") {
+            int nz = atoi(t[1].c_str());
+            if (nz >= 0 && nz < 18) {
+              id(tz_index) = nz;
+              id(apply_timezone).execute();
+            }
+            id(settings_tab) = 1;
+            id(page) = 16;
             redraw = true;
           } else if (kind == "bat") {
             id(read_battery_gauge).execute();
@@ -2796,6 +2842,9 @@ display:
         case 18: title = TR(esphome::inkapp::i18n::HDR_BT); break;
         case 19: title = TR(esphome::inkapp::i18n::HDR_LANGUAGE); break;
         case 20: title = TR(esphome::inkapp::i18n::HDR_BATTERY); break;
+        case 22: title = TR(esphome::inkapp::i18n::HDR_CLK_PICKER); break;
+        case 23: title = TR(esphome::inkapp::i18n::HDR_TZ_PICKER); break;
+        case 24: title = TR(esphome::inkapp::i18n::HDR_CAL_QR); break;
       }
       const int hdr_h = portrait ? 80 : 64;
       esphome::inkapp::fast_fill(it, 0, 0, BW, hdr_h, S);
@@ -3138,10 +3187,22 @@ display:
           }
           break;
         }
-        // ======================= Page 14: Apps (all 6 built-in on page 1 + paging when >7 apps exist) =======================
+        // ======================= Page 14: Apps (alphabetical order + paging when >7 apps exist) =======================
         case 14: {
           const auto &as = id(apps).apps();
           const int total_apps = (int) as.size();
+          std::vector<int> order(total_apps);
+          for (int i = 0; i < total_apps; i++) order[i] = i;
+          auto lower_str = [](const std::string &s) {
+            std::string r = s;
+            for (char &c : r) if (c >= 'A' && c <= 'Z') c = (char) (c + 32);
+            return r;
+          };
+          std::sort(order.begin(), order.end(), [&](int a, int b) {
+            const std::string la = lower_str(as[a].name);
+            const std::string lb = lower_str(as[b].name);
+            return la != lb ? la < lb : as[a].id < as[b].id;
+          });
           const int nav_h = 30;
           const int y_top = hdr_h + 6;
           const int y_bot = y_end - nav_h - 6;
@@ -3158,9 +3219,13 @@ display:
           const int zh = std::max(28, step_y - 5);
           int y = y_top;
           for (int idx = start_idx; idx < end_idx; idx++) {
-            const auto &a = as[idx];
+            const auto &a = as[order[idx]];
             card(m, y, BW - 2 * m, zh, false);
-            const char *ic = a.id == "calculator" ? "\U000F00EC" : a.id == "wifi" ? "\U000F05A9" : a.id == "notes" ? "\U000F039A" : (a.id == "sdcard" ? "\U000F0479" : "\U000F0297");
+            const char *ic = a.id == "calculator" ? "\U000F00EC"
+                           : a.id == "calendar" ? "\U000F00ED"
+                           : a.id == "wifi" ? "\U000F05A9"
+                           : a.id == "notes" ? "\U000F039A"
+                           : (a.id == "sdcard" ? "\U000F0479" : "\U000F0297");
             it.print(m + 10, y + zh / 2, id(i_small), S, TextAlign::CENTER_LEFT, ic);
             it.print(m + 40, y + zh / 2, id(f_text_b), S, TextAlign::CENTER_LEFT, a.name.c_str());
             const int desc_x = m + (portrait ? 150 : 185);
@@ -3213,7 +3278,12 @@ display:
           auto *uf = pick_font(url, {id(f_medium), id(f_text_b), id(f_label)}, tw);
           it.print(tx, ty + 44, uf, S, fit_text(url, uf, tw).c_str());
           it.print(tx, ty + 82, id(f_text), S, ("IP: http://" + ip + "/files").c_str());
-          it.print(tx, ty + 116, id(f_small), S, ("Web UI: http://" + ip + "/").c_str());
+          it.print(tx, ty + 116, id(f_small), S, ("Calendar: http://" + ip + "/calendar").c_str());
+          const int cbh = 46;
+          const int cbw = std::min(tw, portrait ? tw : 260);
+          const int cby = std::min(y_end - cbh - 4, ty + 154);
+          button_text(tx, cby, cbw, cbh, TR(esphome::inkapp::i18n::SET_CAL_QR_BTN), false);
+          zone(tx, cby, cbw, cbh, "page:24");
           break;
         }
         // ======================= Page 16: Settings (3 uniform tabs x 5 uniform rows) =======================
@@ -3306,16 +3376,16 @@ display:
                           {false, false, false},
                           {"page:19", "page:17", "app:dashboard:setup"});
           } else if (st == 1) {
-            static const char *const TZ_NAMES[9] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET"};
-            const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 9) ? id(tz_index) : 0;
+            static const char *const TZ_NAMES[18] = {"PT", "MT", "CT", "ET", "AZ", "AK", "HI", "UTC", "CET", "AT", "BRT", "GMT", "EET", "IST", "CST+8", "JST", "AEST", "NZST"};
+            const int tz_i = (id(tz_index) >= 0 && id(tz_index) < 18) ? id(tz_index) : 0;
 
             row_hdr(0, TR(K::SET_CLK_DESIGN));
             static const K CLK_KEYS[6] = {K::SET_CLK_CLASSIC, K::SET_CLK_MINIMAL, K::SET_CLK_ANALOG, K::SET_CLK_FLIP, K::SET_CLK_WORDS, K::SET_CLK_DIAL};
             const int cs_i = ((id(clock_style) % 6) + 6) % 6;
             draw_row_btns(row_y(0) + lbl_h, bh,
-                          {TR(K::BTN_PREV), TR(CLK_KEYS[cs_i]), TR(K::BTN_NEXT)},
+                          {TR(K::BTN_PREV), std::string(TR(CLK_KEYS[cs_i])) + " ›", TR(K::BTN_NEXT)},
                           {false, true, false},
-                          {"clockstyle:prev", "clockstyle:next", "clockstyle:next"});
+                          {"clockstyle:prev", "page:22", "clockstyle:next"});
 
             row_hdr(1, TR(K::SET_TIME_FMT));
             draw_row_btns(row_y(1) + lbl_h, bh,
@@ -3325,9 +3395,9 @@ display:
 
             row_hdr(2, TR(K::SET_TIME_ZONE));
             draw_row_btns(row_y(2) + lbl_h, bh,
-                          {TR(K::BTN_PREV), std::string("TZ: ") + TZ_NAMES[tz_i], TR(K::BTN_NEXT)},
+                          {TR(K::BTN_PREV), std::string("TZ: ") + TZ_NAMES[tz_i] + " ›", TR(K::BTN_NEXT)},
                           {false, true, false},
-                          {"tz:-1", "", "tz:1"});
+                          {"tz:-1", "page:23", "tz:1"});
 
             row_hdr(3, TR(K::SET_NIGHT_HDR));
             draw_row_btns(row_y(3) + lbl_h, bh,
@@ -3730,6 +3800,239 @@ display:
           zone(m, y_end - bot_bh, b2, bot_bh, "bat:refresh");
           button_text(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, TR(K::BT_BACK_SET), false);
           zone(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, "page:16");
+          break;
+        }
+        // ======================= Page 22: Clock Design Picker (6 faces) =======================
+        case 22: {
+          using K = esphome::inkapp::i18n::Key;
+          static const K CLK_KEYS[6] = {K::SET_CLK_CLASSIC, K::SET_CLK_MINIMAL, K::SET_CLK_ANALOG, K::SET_CLK_FLIP, K::SET_CLK_WORDS, K::SET_CLK_DIAL};
+          static const K CLK_DESCS[6] = {K::CLK_DESC_CLASSIC, K::CLK_DESC_MINIMAL, K::CLK_DESC_ANALOG, K::CLK_DESC_FLIP, K::CLK_DESC_WORDS, K::CLK_DESC_DIAL};
+          const int cur = ((id(clock_style) % 6) + 6) % 6;
+          const int cols = portrait ? 2 : 3;
+          const int rows = portrait ? 3 : 2;
+          const int g = 12;
+          const int bot_bh = 44;
+          const int sw = BW - 2 * m;
+          const int avail_h = y_end - bot_bh - 14 - top;
+          const int cw = (sw - (cols - 1) * g) / cols;
+          const int ch = std::max(100, (avail_h - (rows - 1) * g) / rows);
+
+          for (int i = 0; i < 6; i++) {
+            const int col = i % cols;
+            const int row = i / cols;
+            const int x = m + col * (cw + g);
+            const int y = top + row * (ch + g);
+            const int w_use = (col == cols - 1) ? (m + sw - x) : cw;
+            const bool act = (i == cur);
+            const auto fg = act ? W : S;
+            const auto bgc = act ? S : W;
+            card(x, y, w_use, ch, act);
+
+            // Compact vector preview icon in upper half of card
+            const int cx = x + w_use / 2;
+            const int py = y + ch / 2 - (portrait ? 28 : 22);
+            if (i == 0) {
+              // Classic bold digital
+              it.print(cx, py, id(f_value), fg, TextAlign::CENTER, "10:10");
+            } else if (i == 1) {
+              // Minimal thin digital + hairline
+              it.print(cx, py - 4, id(a_22), fg, TextAlign::CENTER, "10:10");
+              it.line(cx - 28, py + 14, cx + 28, py + 14, fg);
+            } else if (i == 2) {
+              // Analog round dial
+              const int r = portrait ? 30 : 24;
+              it.circle(cx, py, r, fg);
+              it.circle(cx, py, r - 1, fg);
+              it.line(cx, py, cx - r / 2, py - r / 3, fg);
+              it.line(cx, py, cx + r * 3 / 5, py - r / 2, fg);
+              it.filled_circle(cx, py, 3, fg);
+            } else if (i == 3) {
+              // Split-flap tiles
+              const int tw = 44, th = 42, tg = 6;
+              rrect(cx - tw - tg / 2, py - th / 2, tw, th, 6, fg);
+              rrect(cx - tw - tg / 2 + 2, py - th / 2 + 2, tw - 4, th - 4, 4, bgc);
+              rrect(cx + tg / 2, py - th / 2, tw, th, 6, fg);
+              rrect(cx + tg / 2 + 2, py - th / 2 + 2, tw - 4, th - 4, 4, bgc);
+              it.print(cx - tw / 2 - tg / 2, py, id(f_text_b), fg, TextAlign::CENTER, "10");
+              it.print(cx + tw / 2 + tg / 2, py, id(f_text_b), fg, TextAlign::CENTER, "10");
+              it.line(cx - tw - tg / 2 + 2, py, cx - tg / 2 - 2, py, fg);
+              it.line(cx + tg / 2 + 2, py, cx + tw + tg / 2 - 2, py, fg);
+            } else if (i == 4) {
+              // Word clock
+              it.print(cx, py - 10, id(f_text_b), fg, TextAlign::CENTER, "TEN");
+              it.print(cx, py + 12, id(f_small), fg, TextAlign::CENTER, "PAST TEN");
+            } else {
+              // Minimal sweep dial
+              const int r = portrait ? 30 : 24;
+              for (int k = 0; k < 12; k++) {
+                float a = k * 3.14159265f / 6.0f;
+                int x1 = cx + (int) lroundf(sinf(a) * (r - 5));
+                int y1 = py - (int) lroundf(cosf(a) * (r - 5));
+                int x2 = cx + (int) lroundf(sinf(a) * r);
+                int y2 = py - (int) lroundf(cosf(a) * r);
+                it.line(x1, y1, x2, y2, fg);
+              }
+              it.print(cx, py, id(f_label), fg, TextAlign::CENTER, "10:10");
+            }
+
+            const std::string name_s = TR(CLK_KEYS[i]);
+            const std::string desc_s = TR(CLK_DESCS[i]);
+            const int ny = y + ch - (portrait ? 54 : 46);
+            auto *nf = pick_font(name_s, {id(f_medium), id(f_text_b), id(f_label)}, w_use - 16);
+            it.print(cx, ny, nf, fg, TextAlign::CENTER, fit_text(name_s, nf, w_use - 16).c_str());
+            auto *df = pick_font(desc_s, {id(f_small), id(f_label), id(a_13)}, w_use - 16);
+            it.print(cx, y + ch - (portrait ? 24 : 20), df, fg, TextAlign::CENTER, fit_text(desc_s, df, w_use - 16).c_str());
+            zone(x, y, w_use, ch, "clkpick:" + std::to_string(i));
+          }
+
+          button_text(m, y_end - bot_bh, sw, bot_bh, TR(K::BT_BACK_SET), false);
+          zone(m, y_end - bot_bh, sw, bot_bh, "page:16");
+          break;
+        }
+        // ======================= Page 23: Time Zone Picker (18 world zones) =======================
+        case 23: {
+          using K = esphome::inkapp::i18n::Key;
+          struct TzInfo { const char *code; const char *off; const char *city; };
+          static const TzInfo TZ_INFO[18] = {
+            {"PT",    "-8/-7",   "LA / SEA"},
+            {"MT",    "-7/-6",   "DEN / SLC"},
+            {"CT",    "-6/-5",   "CHI / DAL"},
+            {"ET",    "-5/-4",   "NYC / MIA"},
+            {"AZ",    "-7",      "Phoenix"},
+            {"AK",    "-9/-8",   "Anchorage"},
+            {"HI",    "-10",     "Honolulu"},
+            {"UTC",   "+0",      "Universal"},
+            {"CET",   "+1/+2",   "PAR / BER"},
+            {"AT",    "-4/-3",   "Halifax"},
+            {"BRT",   "-3",      "Sao Paulo"},
+            {"GMT",   "+0/+1",   "LON / DUB"},
+            {"EET",   "+2/+3",   "ATH / HEL"},
+            {"IST",   "+5:30",   "India"},
+            {"CST+8", "+8",      "CN / SG"},
+            {"JST",   "+9",      "TYO / SEL"},
+            {"AEST",  "+10/+11", "SYD / MEL"},
+            {"NZST",  "+12/+13", "Auckland"},
+          };
+          const int cur = (id(tz_index) >= 0 && id(tz_index) < 18) ? id(tz_index) : 0;
+          const int cols = portrait ? 3 : 6;
+          const int rows = portrait ? 6 : 3;
+          const int g = 8;
+          const int bot_bh = 44;
+          const int sw = BW - 2 * m;
+          const int avail_h = y_end - bot_bh - 14 - top;
+          const int cw = (sw - (cols - 1) * g) / cols;
+          const int ch = std::max(72, (avail_h - (rows - 1) * g) / rows);
+
+          for (int i = 0; i < 18; i++) {
+            const int col = i % cols;
+            const int row = i / cols;
+            const int x = m + col * (cw + g);
+            const int y = top + row * (ch + g);
+            const int w_use = (col == cols - 1) ? (m + sw - x) : cw;
+            const bool act = (i == cur);
+            const auto fg = act ? W : S;
+            card(x, y, w_use, ch, act);
+
+            const int cx = x + w_use / 2;
+            auto *cf = pick_font(TZ_INFO[i].code, {id(f_medium), id(f_text_b), id(f_label)}, w_use - 10);
+            it.print(cx, y + ch / 2 - 20, cf, fg, TextAlign::CENTER, fit_text(TZ_INFO[i].code, cf, w_use - 10).c_str());
+            const std::string off_s = std::string("UTC") + TZ_INFO[i].off;
+            it.print(cx, y + ch / 2 + 4, id(f_label), fg, TextAlign::CENTER, fit_text(off_s, id(f_label), w_use - 8).c_str());
+            it.print(cx, y + ch / 2 + 24, id(a_13), fg, TextAlign::CENTER, fit_text(TZ_INFO[i].city, id(a_13), w_use - 8).c_str());
+            zone(x, y, w_use, ch, "tzset:" + std::to_string(i));
+          }
+
+          button_text(m, y_end - bot_bh, sw, bot_bh, TR(K::BT_BACK_SET), false);
+          zone(m, y_end - bot_bh, sw, bot_bh, "page:16");
+          break;
+        }
+        // ======================= Page 24: Calendar Setup QR (mobile auto-detect page) =======================
+        case 24: {
+          using K = esphome::inkapp::i18n::Key;
+          const int bot_bh = 44;
+          const int bg = 12;
+          const int sw = BW - 2 * m;
+          const int b2 = (sw - bg) / 2;
+          const std::string ip = id(apps).local_ip();
+          if (ip.empty()) {
+            it.print(BW / 2, top + 80, id(f_heading), S, TextAlign::TOP_CENTER, TR(K::FILES_NO_WIFI));
+          } else {
+            const std::string url = "http://" + ip + "/calendar";
+            const std::string mdns = "http://parchment-os.local/calendar";
+            id(qr_calendar).set_value(url);
+            const int qs = portrait ? 9 : 7;
+            // Accurate QR module count (ECC LOW: <=32 chars = 25 modules, <=53 = 29, else 33)
+            const int qn = url.size() <= 32 ? 25 : (url.size() <= 53 ? 29 : 33);
+            const int qmod = qn + 4;
+            const int qbox = qmod * qs;
+            int qx, qy, tx, ty, tw;
+            if (portrait) {
+              qx = (BW - qbox) / 2;
+              qy = top + 16;
+              tx = m; ty = qy + qbox + 30; tw = sw;
+            } else {
+              qx = m + 8;
+              qy = top + (y_end - bot_bh - 14 - top - qbox) / 2;
+              tx = qx + qbox + 32; ty = top + 28; tw = BW - tx - m;
+            }
+            rrect(qx - 8, qy - 8, qbox + 16, qbox + 16, 14, S);
+            rrect(qx - 5, qy - 5, qbox + 10, qbox + 10, 12, W);
+            it.qr_code(qx + qs * 2, qy + qs * 2, id(qr_calendar), S, qs);
+
+            auto *uf = pick_font(url, {id(f_medium), id(f_text_b), id(f_label)}, tw);
+            it.print(tx, ty, uf, S, fit_text(url, uf, tw).c_str());
+            auto *mf = pick_font(mdns, {id(f_text), id(f_small), id(f_label)}, tw);
+            it.print(tx, ty + 40, mf, S, fit_text(mdns, mf, tw).c_str());
+
+            // UTF-8 word/character wrap for hint across all 6 languages
+            const std::string hint = TR(K::CAL_QR_HINT);
+            std::string line, word;
+            int ly = ty + 84;
+            const int lh = 26;
+            size_t pos = 0;
+            while (pos <= hint.size()) {
+              bool eof = (pos == hint.size());
+              unsigned char ch = eof ? 0 : (unsigned char) hint[pos];
+              size_t cl = eof ? 0 : ((ch < 0x80) ? 1 : ((ch < 0xE0) ? 2 : ((ch < 0xF0) ? 3 : 4)));
+              if (pos + cl > hint.size()) cl = hint.size() - pos;
+              bool is_cjk = (cl >= 3);
+              if (eof || ch == ' ' || is_cjk) {
+                if (!word.empty()) {
+                  std::string cand = line.empty() ? word : (line + " " + word);
+                  if (!line.empty() && text_w(cand, id(f_text)) > tw) {
+                    if (ly + lh < y_end - bot_bh - 8) it.print(tx, ly, id(f_text), S, line.c_str());
+                    ly += lh;
+                    line = word;
+                  } else {
+                    line = cand;
+                  }
+                  word.clear();
+                }
+                if (is_cjk) {
+                  std::string gch = hint.substr(pos, cl);
+                  std::string cand = line + gch;
+                  if (!line.empty() && text_w(cand, id(f_text)) > tw) {
+                    if (ly + lh < y_end - bot_bh - 8) it.print(tx, ly, id(f_text), S, line.c_str());
+                    ly += lh;
+                    line = gch;
+                  } else {
+                    line = cand;
+                  }
+                }
+                if (eof) break;
+              } else {
+                word.append(hint, pos, cl);
+              }
+              pos += cl;
+            }
+            if (!line.empty() && ly + lh < y_end - bot_bh - 8)
+              it.print(tx, ly, id(f_text), S, line.c_str());
+          }
+
+          button_text(m, y_end - bot_bh, b2, bot_bh, TR(K::BTN_BACK_FILES), false);
+          zone(m, y_end - bot_bh, b2, bot_bh, "page:15");
+          button_text(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, TR(K::OPEN_CAL_BTN), true);
+          zone(m + b2 + bg, y_end - bot_bh, sw - b2 - bg, bot_bh, "app:calendar");
           break;
         }
       }

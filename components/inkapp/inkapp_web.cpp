@@ -184,7 +184,7 @@ small{color:#555}
 </div>
 <div class="card" id="calCard">
   <b>Calendar Feeds (Google &amp; iOS / iCloud)</b> <small id="calStatus"></small>
-  <p class="intro" style="margin-top:4px">Paste your private <code>.ics</code> links here (stored strictly in device NVS flash, never returned to the browser). <code>webcal://</code> links from iPhone/iCloud are converted to <code>https://</code> automatically.</p>
+  <p class="intro" style="margin-top:4px">Paste your private <code>.ics</code> links here (stored strictly in device NVS flash, never returned to the browser). <code>webcal://</code> links from iPhone/iCloud are converted to <code>https://</code> automatically. <a href="/calendar"><b>Open dedicated phone setup &rarr;</b></a></p>
   <div class="ai-grid">
     <span>Google Calendar <span id="calOkGoogle" class="badge-no">missing</span></span>
     <input type="password" id="calUrlGoogle" placeholder="https://calendar.google.com/.../basic.ics" autocomplete="off">
@@ -361,12 +361,105 @@ async function clearCal(which){
 go('/');loadTodos();loadAi();loadCal();
 </script></body></html>)HTML";
 
+static const char CAL_PAGE[] = R"HTML(<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Parchment OS · Calendar Setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f7f7f5;color:#111;line-height:1.5}
+header{background:#111;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center}
+header .b{background:#fff;color:#111;padding:2px 8px;border-radius:6px;font-weight:800;font-size:12px;margin-right:8px}
+main{max-width:560px;margin:18px auto;padding:0 14px 40px}
+.card{background:#fff;border:2px solid #111;border-radius:14px;padding:18px;margin-bottom:14px}
+h2{margin:0 0 8px;font-size:18px}
+p.m{color:#444;font-size:14px;margin:4px 0 12px}
+input{width:100%;padding:12px;border:2px solid #111;border-radius:10px;font-size:15px;margin-bottom:10px}
+button{font:inherit;font-weight:700;padding:11px 16px;border-radius:10px;border:2px solid #111;background:#fff;color:#111;cursor:pointer}
+button.p{background:#111;color:#fff;width:100%}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #e5e5e5}
+.row:last-child{border-bottom:0}
+.ok{background:#111;color:#fff;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700}
+.no{border:1px solid #888;color:#666;padding:2px 8px;border-radius:99px;font-size:12px}
+details{border:1px solid #ccc;border-radius:10px;padding:10px 12px;margin-top:10px;background:#fafaf8}
+summary{font-weight:700;cursor:pointer}
+ol{margin:8px 0 2px 18px;padding:0;font-size:14px}
+li{margin-bottom:5px}
+#msg{font-weight:700;font-size:14px;margin-top:10px;min-height:20px}
+a{color:#111;font-weight:700}
+</style></head><body>
+<header><div><span class="b">PARCHMENT OS</span>Calendar Setup</div><a href="/files" style="color:#fff;font-size:13px">Files &amp; AI &rarr;</a></header>
+<main>
+<div class="card">
+  <h2>Quick Add (Auto-Detect)</h2>
+  <p class="m">Paste either a <b>Google Calendar</b> secret <code>.ics</code> address or an <b>iPhone / iCloud</b> <code>webcal://</code> link. We detect the provider and convert <code>webcal://</code> to <code>https://</code> automatically.</p>
+  <input type="text" id="smart" placeholder="Paste Google or iCloud calendar URL here..." autocomplete="off" autocapitalize="none" spellcheck="false">
+  <button class="p" onclick="quickSave()">Save Calendar Link</button>
+  <div id="msg"></div>
+</div>
+<div class="card">
+  <h2>Saved on Sticky</h2>
+  <div class="row"><span><b>Google Calendar</b> <span id="bg" class="no">missing</span></span><button onclick="clr('google')">Clear</button></div>
+  <div class="row"><span><b>iOS / iCloud</b> <span id="bi" class="no">missing</span></span><button onclick="clr('icloud')">Clear</button></div>
+  <p class="m" style="margin:10px 0 0">Links stay strictly in device flash (NVS) and are never sent back to this page. After saving, open <b>Calendar</b> on the Sticky and tap <b>Sync</b>.</p>
+</div>
+<div class="card">
+  <h2>Where to Copy Your Link</h2>
+  <details open><summary>Google Calendar</summary>
+    <ol>
+      <li>Open <a href="https://calendar.google.com" target="_blank">calendar.google.com</a> (use desktop view on mobile).</li>
+      <li>Tap the <b>gear icon &rarr; Settings</b>, then pick your calendar under <i>Settings for my calendars</i>.</li>
+      <li>Scroll down to <b>Integrate calendar</b>.</li>
+      <li>Copy <b>Secret address in iCal format</b> (ends in <code>basic.ics</code>).</li>
+      <li>Paste it in the box above and tap <b>Save Calendar Link</b>.</li>
+    </ol>
+  </details>
+  <details><summary>iPhone / iPad (iCloud Calendar)</summary>
+    <ol>
+      <li>Open the Apple <b>Calendar</b> app on your iPhone or iPad.</li>
+      <li>Tap <b>Calendars</b> at the bottom, then tap <b>(i)</b> beside the calendar you want.</li>
+      <li>Turn on <b>Public Calendar</b>, then tap <b>Share Link&hellip; &rarr; Copy</b>.</li>
+      <li>Paste the <code>webcal://</code> or <code>https://</code> link above and tap <b>Save Calendar Link</b>.</li>
+    </ol>
+  </details>
+</div>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+function badge(id,ok){const e=$(id);e.textContent=ok?'saved':'missing';e.className=ok?'ok':'no'}
+async function load(){
+  try{const r=await fetch('/files/api/calendar');if(!r.ok)return;const j=await r.json();badge('bg',!!j.google_url);badge('bi',!!j.icloud_url)}catch(e){}
+}
+async function post(body,label){
+  const r=await fetch('/files/api/calendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let j;try{j=await r.json()}catch(e){j={ok:false,msg:'HTTP '+r.status}}
+  $('msg').textContent=j.ok?('✓ '+label):('Error: '+j.msg);
+  if(j.ok)load();
+}
+async function quickSave(){
+  let u=$('smart').value.trim().replace(/^["']|["']$/g,'').replace(/\s+/g,'');
+  if(!u){$('msg').textContent='Paste a calendar link first.';return}
+  if(/^webcal:\/\//i.test(u))u='https://'+u.slice(9);
+  if(!/^https?:\/\//i.test(u)){$('msg').textContent='Link must start with https:// or webcal://';return}
+  const isApple=/icloud\.com|apple\.com/i.test(u);
+  const body=isApple?{icloud_url:u}:{google_url:u};
+  await post(body,(isApple?'iOS / iCloud':'Google')+' calendar saved! Open Calendar on Sticky -> Sync.');
+  $('smart').value='';
+}
+async function clr(which){
+  if(!confirm('Clear saved '+which+' calendar URL?'))return;
+  const b={};b['clear_'+which]=true;await post(b,(which==='icloud'?'iOS / iCloud':'Google')+' cleared.');
+}
+load();
+</script></body></html>)HTML";
+
 class FileHandler : public AsyncWebHandler {
  public:
   bool canHandle(AsyncWebServerRequest *request) const override {
     char buf[AsyncWebServerRequest::URL_BUF_SIZE];
     StringRef u = request->url_to(buf);
-    return u.size() >= 6 && strncmp(u.c_str(), "/files", 6) == 0;
+    return (u.size() >= 6 && strncmp(u.c_str(), "/files", 6) == 0) ||
+           u == "/calendar" || u == "/calendar/";
   }
 
   void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override {
@@ -550,6 +643,10 @@ class FileHandler : public AsyncWebHandler {
     std::string u = request->url_to(buf).str();
     if (u == "/files" || u == "/files/") {
       request->send(200, "text/html; charset=utf-8", PAGE);
+      return;
+    }
+    if (u == "/calendar" || u == "/calendar/") {
+      request->send(200, "text/html; charset=utf-8", CAL_PAGE);
       return;
     }
     if (u == "/files/api/ai") {

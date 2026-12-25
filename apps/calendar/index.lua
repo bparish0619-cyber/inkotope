@@ -458,26 +458,28 @@ local function draw_setup(g, W, H)
 
   local box_h = H - y - 134
   g:rect(m, y, W - 2 * m, box_h, { radius = 14, line_width = 2 })
+  local dev_ip = (C.wifi and C.wifi.ip) and (C.wifi:ip() or "") or ""
+  local cal_url = (dev_ip ~= "") and ("http://" .. dev_ip .. "/calendar") or "http://parchment-os.local/calendar"
   local steps
   if setup_tab == "google" then
     steps =
-      "1. Open calendar.google.com on a phone or computer.\n" ..
-      "2. Click Settings (gear icon) -> choose your calendar.\n" ..
-      "3. Scroll to \"Integrate calendar\".\n" ..
-      "4. Copy \"Secret address in iCal format\" (.ics URL).\n" ..
-      "5. Paste it at http://parchment-os.local/files\n" ..
-      "   (Calendar Feeds card) OR tap Enter URL below."
+      "Easiest: scan the Calendar QR code (Menu -> Files -> Calendar QR)\n" ..
+      "or open  " .. cal_url .. "  on your phone.\n\n" ..
+      "1. Open calendar.google.com (desktop site) -> Settings (gear).\n" ..
+      "2. Select your calendar -> Integrate calendar.\n" ..
+      "3. Copy \"Secret address in iCal format\" (.ics URL).\n" ..
+      "4. Paste on your phone (auto-detects) OR tap Enter URL below."
   else
     steps =
-      "1. Open the Calendar app on your iPhone or iPad.\n" ..
-      "2. Tap Calendars at the bottom, then tap (i) beside a calendar.\n" ..
-      "3. Turn Public Calendar ON -> Share Link -> Copy Link.\n" ..
-      "4. Paste the webcal:// or https:// link at\n" ..
-      "   http://parchment-os.local/files OR tap Enter URL below.\n" ..
-      "   (webcal:// is converted to https:// automatically.)"
+      "Easiest: scan the Calendar QR code (Menu -> Files -> Calendar QR)\n" ..
+      "or open  " .. cal_url .. "  on your phone.\n\n" ..
+      "1. Open Apple Calendar on iPhone/iPad -> tap Calendars.\n" ..
+      "2. Tap (i) beside a calendar -> turn Public Calendar ON.\n" ..
+      "3. Tap Share Link -> Copy (webcal:// converts automatically).\n" ..
+      "4. Paste on your phone OR tap Enter URL below."
   end
   g:text(m + 16, y + 14, W - 2 * m - 32, box_h - 46, steps,
-    { font = C.fonts:size(W > 500 and 18 or 17), wrap = true })
+    { font = C.fonts:size(W > 500 and 18 or 16), wrap = true })
 
   local cur_u = get_url(setup_tab)
   local badge = cur_u ~= "" and "Status: Saved on device (NVS)" or "Status: Not configured yet"
@@ -540,11 +542,13 @@ local function draw_agenda(g, W, H)
   if #list == 0 then
     local ch = H - y - footer_h - 12
     g:rect(m, y, W - 2 * m, ch, { radius = 14, line_width = 2 })
+    local dev_ip = (C.wifi and C.wifi.ip) and (C.wifi:ip() or "") or ""
+    local cal_url = (dev_ip ~= "") and ("http://" .. dev_ip .. "/calendar") or "http://parchment-os.local/calendar"
     local msg = loading and "Downloading calendar feeds…"
-      or ((not has_g and not has_i) and "Connect Google Calendar or iOS / iCloud Calendar in Setup.\n\nEasy browser paste:\nhttp://parchment-os.local/files"
+      or ((not has_g and not has_i) and ("Connect Google or iOS / iCloud Calendar in Setup.\n\nOpen on your phone:\n" .. cal_url .. "\n\nOr scan QR: Menu -> Files -> Calendar QR")
       or "No upcoming events in the next 14 days.")
     g:text(m + 20, y + 20, W - 2 * m - 40, ch - 40, msg,
-      { font = C.fonts:size(20), align = "center", valign = "middle", wrap = true })
+      { font = C.fonts:size(19), align = "center", valign = "middle", wrap = true })
   else
     -- Build display rows (day headers + event cards)
     local rows = {}

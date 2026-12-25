@@ -792,6 +792,7 @@ ctx.wifi = {
   rssi = function() return sys.wifi_rssi() end,
   power_save = function() return sys.wifi_ps_get() end,
   set_power_save = function(_, on) return sys.wifi_ps_set(on and true or false) end,
+  ip = function() return sys.wifi_ip() end,
 }
 
 local ha_poll_timer = nil

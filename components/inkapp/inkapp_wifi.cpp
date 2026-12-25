@@ -559,13 +559,20 @@ static int l_wifi_ps_set(lua_State *L) {
   return 1;
 }
 
+// sys.wifi_ip() -> string (empty if disconnected)
+static int l_wifi_ip(lua_State *L) {
+  std::string ip = wifi_ip();
+  lua_pushstring(L, ip.c_str());
+  return 1;
+}
+
 void wifi_register(lua_State *L) {
   static const luaL_Reg F[] = {{"wifi_scan", l_wifi_scan},     {"wifi_results", l_wifi_results},
                                {"wifi_status", l_wifi_status}, {"wifi_saved", l_wifi_saved},
                                {"wifi_save", l_wifi_save},     {"wifi_forget", l_wifi_forget},
                                {"wifi_enable", l_wifi_enable}, {"wifi_rssi", l_wifi_rssi},
                                {"wifi_ps_get", l_wifi_ps_get}, {"wifi_ps_set", l_wifi_ps_set},
-                               {nullptr, nullptr}};
+                               {"wifi_ip", l_wifi_ip},         {nullptr, nullptr}};
   luaL_setfuncs(L, F, 0);
 }
 

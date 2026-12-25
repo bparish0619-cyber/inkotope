@@ -241,6 +241,20 @@ enum Key {
   BAT_REFRESH,
   BAT_MEASURING,
   BAT_NOTE,
+  // Clock picker, Time zone picker & Calendar QR
+  HDR_CLK_PICKER,
+  HDR_TZ_PICKER,
+  HDR_CAL_QR,
+  SET_CAL_QR_BTN,
+  BTN_BACK_FILES,
+  OPEN_CAL_BTN,
+  CAL_QR_HINT,
+  CLK_DESC_CLASSIC,
+  CLK_DESC_MINIMAL,
+  CLK_DESC_ANALOG,
+  CLK_DESC_FLIP,
+  CLK_DESC_WORDS,
+  CLK_DESC_DIAL,
   KEY_COUNT
 };
 
@@ -418,9 +432,9 @@ inline const char *tr(int lang, Key k) {
       /* GD_B2E */ {"• Language & Help: Language, Guide, Setup.", "• Idioma y ayuda: Idioma, Guía y Config.", "• Langue & aide : Langue, Guide, Config.", "• Sprache & Hilfe: Sprache, Hilfe, Setup.", "• 言語とヘルプ：言語、ガイド、初期設定。", "• 语言与帮助：语言、指南、向导。"},
 
       /* GD_H3 */ {"3. Settings: Clock & Night", "3. Ajustes: Reloj y noche", "3. Réglages : Horloge & nuit", "3. Einstellungen: Uhr & Nacht", "3. 設定：時計とナイト", "3. 设置：时钟与夜间"},
-      /* GD_B3A */ {"• Clock Design: Classic, Minimal, or Analog.", "• Diseño: Clásico, Mínimo o Analógico.", "• Style : Classique, Minimal ou Analogique.", "• Design: Klassisch, Minimal oder Analog.", "• デザイン：クラシック、ミニマル、アナログ。", "• 样式：经典、简约或指针。"},
+      /* GD_B3A */ {"• Clock Design: 6 faces (tap name to browse).", "• Diseño: 6 estilos (toca el nombre).", "• Style : 6 cadrans (touchez le nom).", "• Design: 6 Stile (Namen tippen).", "• デザイン：6種類（名前をタップ）。", "• 样式：6 种表盘（点击名称浏览）。"},
       /* GD_B3B */ {"• Time Format: Switch 12-Hour or 24-Hour.", "• Formato: Cambia entre 12 y 24 horas.", "• Format : Basculer 12 h ou 24 h.", "• Format: 12- oder 24-Stunden-Anzeige.", "• 時刻形式：12時間 / 24時間。", "• 时间格式：切换 12 或 24 小时制。"},
-      /* GD_B3C */ {"• Time Zone: PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", "• Zona: PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", "• Fuseau : PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", "• Zeitzone: PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", "• タイムゾーン：PT/MT/CT/ET/AZ/AK/HI/UTC/CET。", "• 时区：PT/MT/CT/ET/AZ/AK/HI/UTC/CET。"},
+      /* GD_B3C */ {"• Time Zone: 18 world zones (tap TZ to browse).", "• Zona: 18 zonas mundiales (toca TZ).", "• Fuseau : 18 zones (touchez TZ).", "• Zeitzone: 18 Weltzonen (TZ tippen).", "• タイムゾーン：世界18地域（TZをタップ）。", "• 时区：18 个全球时区（点击 TZ 浏览）。"},
       /* GD_B3D */ {"• Night Mode: Schedule 22-06, 23-06, or 00-07.", "• Modo noche: 22-06, 23-06 o 00-07.", "• Mode nuit : 22-06, 23-06 ou 00-07.", "• Nachtmodus: 22-06, 23-06 oder 00-07.", "• ナイトモード：22-06 / 23-06 / 00-07。", "• 夜间模式：22-06、23-06 或 00-07。"},
       /* GD_B3E */ {"• Night Display & Wi-Fi: Logo/Clock/Sleep; Wi-Fi Off saves power.", "• Pantalla noche y Wi-Fi: Wi-Fi off ahorra batería.", "• Nuit & Wi-Fi : Wi-Fi off économise la batterie.", "• Nacht & WLAN: WLAN aus spart Akku.", "• 夜間表示：Wi-Fi切でバッテリー節約。", "• 夜间显示：关 Wi-Fi 可省电。"},
 
@@ -428,7 +442,7 @@ inline const char *tr(int lang, Key k) {
       /* GD_B4A */ {"• Wi-Fi: Power Save (default) vs Max Power.", "• Wi-Fi: Ahorro (defecto) o Máxima.", "• Wi-Fi : Éco (défaut) ou Puissance max.", "• WLAN: Stromspar (Standard) oder Max.", "• Wi-Fi：省電力（標準）または最大出力。", "• Wi-Fi：省电（默认）或最大性能。"},
       /* GD_B4B */ {"• Bluetooth: Off by default. Enable for keyboards.", "• Bluetooth: Apagado por defecto (teclados).", "• Bluetooth : Coupé par défaut (claviers).", "• Bluetooth: Standard aus (Tastaturen).", "• Bluetooth：既定オフ（キーボード用）。", "• 蓝牙：默认关闭（用于键盘）。"},
       /* GD_B4C */ {"• BLE OTA: Starts 'Parchment-OTA' wireless updater.", "• BLE OTA: Inicia 'Parchment-OTA' inalámbrico.", "• BLE OTA : Lance 'Parchment-OTA' sans fil.", "• BLE OTA: Startet 'Parchment-OTA'-Update.", "• BLE OTA：「Parchment-OTA」で無線更新。", "• BLE OTA：开启 Parchment-OTA 无线更新。"},
-      /* GD_B4D */ {"• Auto Sleep: Sleeps after 5m idle, wakes every 15m.", "• Auto-sueño: Duerme tras 5m, despierta cada 15m.", "• Veille auto : Dort après 5m, réveil / 15m.", "• Auto-Schlaf: Nach 5m idle, weckt alle 15m.", "• 自動休止：5分無操作で休止、15分毎復帰。", "• 自动休眠：闲置5分钟休眠，每15分钟唤醒。"},
+      /* GD_B4D */ {"• Auto Sleep: Sleeps after 3m idle; wakes 15m day / 30m night.", "• Auto-sueño: 3m inactivo; despierta 15m / 30m.", "• Veille auto : 3m inactif; réveil 15m / 30m.", "• Auto-Schlaf: 3m idle; weckt 15m / 30m.", "• 自動休止：3分で休止、昼15分/夜30分復帰。", "• 自动休眠：闲置3分钟休眠，昼15分/夜30分唤醒。"},
       /* GD_B4E */ {"• Sleep Now: Immediate deep sleep until button press.", "• Dormir ya: Sueño profundo hasta pulsar botón.", "• Veille : Veille profonde jusqu'à un bouton.", "• Jetzt schlafen: Tiefschlaf bis Tastendruck.", "• 今すぐ休止：ボタン押下までスリープ。", "• 立即休眠：按键前保持深度休眠。"},
 
       /* GD_H5 */ {"5. Notes, Voice & Bluetooth", "5. Notas, voz y Bluetooth", "5. Notes, voix & Bluetooth", "5. Notizen, Sprache & BT", "5. メモ・音声・Bluetooth", "5. 笔记、语音与蓝牙"},
@@ -469,6 +483,20 @@ inline const char *tr(int lang, Key k) {
       /* BAT_REFRESH */     {"Refresh", "Actualizar", "Actualiser", "Aktualis.", "更新", "刷新"},
       /* BAT_MEASURING */   {"Measuring...", "Midiendo...", "Mesure...", "Messe...", "計測中...", "测量中..."},
       /* BAT_NOTE */        {"BQ27220 (100 mOhm shunt) · 750 mAh cell estimate", "BQ27220 (shunt 100 mOhm) · estimado en 750 mAh", "BQ27220 (shunt 100 mOhm) · est. sur 750 mAh", "BQ27220 (100 mOhm Shunt) · 750 mAh Schätzung", "BQ27220 (100 mOhm)・750 mAh 基準推定", "BQ27220 (100 mOhm 分流) · 基于 750 mAh 估算"},
+      // Clock picker, Time zone picker & Calendar QR
+      /* HDR_CLK_PICKER */   {"Clock Design", "Diseño del reloj", "Style d'horloge", "Uhrendesign", "時計デザイン", "时钟样式"},
+      /* HDR_TZ_PICKER */    {"Time Zone", "Zona horaria", "Fuseau horaire", "Zeitzone", "タイムゾーン", "时区"},
+      /* HDR_CAL_QR */       {"Calendar Setup", "Config. calendario", "Config. calendrier", "Kalender-Setup", "カレンダー設定", "日历设置"},
+      /* SET_CAL_QR_BTN */   {"Calendar QR ›", "QR Calendario ›", "QR Calendrier ›", "Kalender-QR ›", "カレンダー QR ›", "日历二维码 ›"},
+      /* BTN_BACK_FILES */   {"‹ Files", "‹ Archivos", "‹ Fichiers", "‹ Dateien", "‹ ファイル", "‹ 文件"},
+      /* OPEN_CAL_BTN */     {"Open Calendar", "Abrir calendario", "Ouvrir calendrier", "Kalender öffnen", "カレンダーを開く", "打开日历"},
+      /* CAL_QR_HINT */      {"Scan on your phone to paste a Google or iCloud link.", "Escanea con tu móvil para pegar un enlace Google o iCloud.", "Scannez avec votre téléphone pour coller un lien Google ou iCloud.", "Mit dem Handy scannen, um Google- oder iCloud-Link einzufügen.", "スマホで読み取って Google / iCloud リンクを貼り付け。", "用手机扫码粘贴 Google 或 iCloud 日历链接。"},
+      /* CLK_DESC_CLASSIC */ {"Bold digital + date", "Digital clásico + fecha", "Numérique + date", "Digital + Datum", "大きなデジタル＋日付", "大号数字＋日期"},
+      /* CLK_DESC_MINIMAL */ {"Clean thin numerals", "Números finos y limpios", "Chiffres fins épurés", "Schlicht & fein", "シンプルな細字数字", "极简纤细数字"},
+      /* CLK_DESC_ANALOG */  {"Classic round hands", "Agujas clásicas", "Aiguilles classiques", "Klassische Zeiger", "定番のアナログ針", "经典圆盘指针"},
+      /* CLK_DESC_FLIP */    {"Split-flap desk tiles", "Estilo panel flip", "Volets façon gare", "Klappanzeige", "パタパタ時計風", "复古翻页卡片"},
+      /* CLK_DESC_WORDS */   {"Written out in words", "La hora en palabras", "L'heure en toutes lettres", "Zeit in Worten", "英語テキスト表示", "英文文字报时"},
+      /* CLK_DESC_DIAL */    {"Minimal sweep dial", "Esfera con arco limpio", "Cadran épuré", "Minimal-Zifferblatt", "すっきり文字盤", "简约刻度表盘"},
   };
   int l = (lang >= 0 && lang < LANG_COUNT) ? lang : 0;
   return T[k][l];
