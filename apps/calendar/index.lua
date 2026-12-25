@@ -1,18 +1,22 @@
--- Google & iOS / iCloud Calendar (private .ics feeds) for Parchment OS.
--- Supports both Google Calendar ("Secret address in iCal format") and Apple iCloud / iOS
--- Calendar ("Public Calendar" webcal:// or https:// link). URLs are stored strictly in
--- device NVS flash (cal_google_url, cal_icloud_url) and can be entered on-device or
--- pasted easily via http://parchment-os.local/files.
+-- Multi-Calendar (Google, iOS / iCloud & .ics feeds) for Parchment OS.
+-- Supports up to 10 named calendars stored strictly in device NVS flash
+-- (cal_0 .. cal_9, with automatic migration from legacy cal_google_url / cal_icloud_url).
+-- Manage easily on your phone via http://<ip>/calendar or http://parchment-os.local/calendar.
 
 local C
+local MAX_CALS = 10
 local zones = {}
 local view = "agenda"      -- agenda | setup
-local filter = "all"       -- all | google | icloud
-local setup_tab = "google" -- google | icloud
+local filter = "all"       -- all | google | icloud | ics | slot:<n>
+local setup_tab = "list"   -- list | guide
+local guide_tab = "google" -- google | icloud
+local setup_page = 1
 local page = 1
-local events = {}          -- cached upcoming events sorted by start_key
+local events = {}          -- cached upcoming events sorted by key
 local loading = false
 local load_queue = {}
+local load_total = 0
+local load_done = 0
 local fetch_errs = {}
 local status_msg = ""
 local last_sync = ""
@@ -21,9 +25,9 @@ local function zone(x, y, w, h, fn)
   zones[#zones + 1] = { x = x, y = y, w = w, h = h, fn = fn }
 end
 
-local function button(g, x, y, w, h, text, fn, dark)
+local function button(g, x, y, w, h, text, fn, dark, fsz)
   g:rect(x, y, w, h, { radius = 12, line_width = 2, fill = dark and true or nil })
-  local fsize = (w < 100) and 17 or 19
+  local fsize = fsz or ((w < 84) and 15 or ((w < 110) and 17 or 19))
   g:text(x + 4, y, w - 8, h, text, {
     font = C.fonts:size(fsize, { bold = true }),
     align = "center", valign = "middle",
@@ -37,23 +41,100 @@ local function trim(s)
 end
 
 local function normalize_url(u)
-  u = trim(u)
+  u = trim(u):gsub("%s+", "")
   if u:lower():sub(1, 9) == "webcal://" then
     return "https://" .. u:sub(10)
-  elseif u:lower():sub(1, 7) == "http://" then
-    return "https://" .. u:sub(8)
   end
   return u
 end
 
-local function get_url(which)
-  if not C or not C.prefs then return "" end
-  return normalize_url(C.prefs:get("cal_" .. which .. "_url") or "")
+local function detect_src(u)
+  local lo = tostring(u or ""):lower()
+  if lo:find("icloud%.com") or lo:find("apple%.com") then return "icloud" end
+  if lo:find("google%.com") or lo:find("googleusercontent%.com") then return "google" end
+  return "ics"
 end
 
-local function set_url(which, val)
+local function slot_key(i)
+  return "cal_" .. tostring(i)
+end
+
+local function default_name(src, slot)
+  if src == "icloud" then return "iCloud" end
+  if src == "google" then return "Google" end
+  return "Calendar " .. tostring(slot + 1)
+end
+
+local function read_slot(i)
+  if not C or not C.prefs then return nil end
+  local raw = C.prefs:get(slot_key(i)) or ""
+  if raw == "" then return nil end
+  local ok, t = pcall(C.json.decode, raw)
+  if not ok or type(t) ~= "table" then return nil end
+  local u = normalize_url(t.url or "")
+  if u == "" then return nil end
+  local src = t.src
+  if src ~= "google" and src ~= "icloud" and src ~= "ics" then src = detect_src(u) end
+  local nm = trim(t.name or "")
+  if nm == "" then nm = default_name(src, i) end
+  local on = true
+  if t.on == false or t.on == 0 then on = false end
+  return { slot = i, name = nm:sub(1, 24), src = src, url = u, on = on }
+end
+
+local function write_slot(i, s)
   if not C or not C.prefs then return end
-  C.prefs:set("cal_" .. which .. "_url", normalize_url(val))
+  if not s then
+    C.prefs:set(slot_key(i), "")
+    return
+  end
+  C.prefs:set(slot_key(i), C.json.encode({
+    name = trim(s.name or ""):sub(1, 24),
+    src = s.src or detect_src(s.url),
+    url = normalize_url(s.url),
+    on = (s.on ~= false),
+  }))
+end
+
+local function migrate_cals()
+  if not C or not C.prefs then return end
+  if C.prefs:get("cal_v2") == "1" then return end
+  local lg = normalize_url(C.prefs:get("cal_google_url") or "")
+  local li = normalize_url(C.prefs:get("cal_icloud_url") or "")
+  local next_slot = 0
+  if lg ~= "" then
+    write_slot(next_slot, { name = "Google", src = "google", url = lg, on = true })
+    next_slot = next_slot + 1
+  end
+  if li ~= "" then
+    write_slot(next_slot, { name = "iCloud", src = "icloud", url = li, on = true })
+  end
+  C.prefs:set("cal_v2", "1")
+end
+
+local function list_cals(only_enabled)
+  migrate_cals()
+  local out = {}
+  for i = 0, MAX_CALS - 1 do
+    local s = read_slot(i)
+    if s and (not only_enabled or s.on) then
+      out[#out + 1] = s
+    end
+  end
+  return out
+end
+
+local function find_empty_slot()
+  migrate_cals()
+  for i = 0, MAX_CALS - 1 do
+    if not read_slot(i) then return i end
+  end
+  return nil
+end
+
+local function cal_url_hint()
+  local dev_ip = (C.wifi and C.wifi.ip) and (C.wifi:ip() or "") or ""
+  return (dev_ip ~= "") and ("http://" .. dev_ip .. "/calendar") or "http://parchment-os.local/calendar"
 end
 
 local function use_12h()
@@ -175,7 +256,7 @@ local function parse_rrule(val)
   return r
 end
 
-local function parse_ics(body, source_id)
+local function parse_ics(body, source_id, slot, cal_name)
   if type(body) ~= "string" or body == "" then return {}, "Empty response" end
   if not body:find("BEGIN:VCALENDAR", 1, true) then
     return {}, "Invalid calendar feed (missing VCALENDAR)"
@@ -200,6 +281,8 @@ local function parse_ics(body, source_id)
     local key = jd * 1440 + (ev.dt.allday and -1 or (hh * 60 + mi))
     out[#out + 1] = {
       src = source_id,
+      slot = slot or 0,
+      cal_name = cal_name or "",
       jd = jd,
       y = y, mo = mo, dy = dy,
       hh = hh, mi = mi,
@@ -314,11 +397,12 @@ local function save_cache()
   local compact = {}
   local bytes = 0
   for _, ev in ipairs(events) do
-    local e = { s = ev.src, jd = ev.jd, y = ev.y, m = ev.mo, d = ev.dy,
+    local e = { s = ev.src, c = ev.slot or 0, cn = tostring(ev.cal_name or ""):sub(1, 10),
+                jd = ev.jd, y = ev.y, m = ev.mo, d = ev.dy,
                 h = ev.hh, mi = ev.mi, a = ev.allday and 1 or 0, k = ev.key,
-                t = tostring(ev.title or ""):sub(1, 70),
-                l = tostring(ev.loc or ""):sub(1, 40) }
-    local est = #e.t + #e.l + 64
+                t = tostring(ev.title or ""):sub(1, 64),
+                l = tostring(ev.loc or ""):sub(1, 32) }
+    local est = #e.t + #e.l + #e.cn + 74
     if bytes + est > 3400 then break end
     compact[#compact + 1] = e
     bytes = bytes + est
@@ -334,7 +418,8 @@ local function load_cache()
   if ok and type(t) == "table" then
     for _, e in ipairs(t) do
       events[#events + 1] = {
-        src = e.s, jd = e.jd, y = e.y, mo = e.m, dy = e.d,
+        src = e.s, slot = e.c or 0, cal_name = e.cn or "",
+        jd = e.jd, y = e.y, mo = e.m, dy = e.d,
         hh = e.h, mi = e.mi, allday = (e.a == 1), key = e.k,
         title = e.t, loc = e.l or "",
       }
@@ -354,7 +439,8 @@ local function sort_and_finish(collected)
   if #fetch_errs > 0 then
     status_msg = table.concat(fetch_errs, " · ")
   else
-    status_msg = string.format("Synced %d events at %s", #events, last_sync)
+    status_msg = string.format("Synced %d events (%d cal%s) at %s",
+      #events, load_total, load_total == 1 and "" or "s", last_sync)
   end
 end
 
@@ -365,21 +451,22 @@ local function fetch_next(ctx, collected)
     return
   end
   local item = table.remove(load_queue, 1)
-  local label = item.src == "google" and "Google" or "iOS/iCloud"
-  status_msg = "Syncing " .. label .. "…"
+  load_done = load_done + 1
+  local label = item.name ~= "" and item.name or default_name(item.src, item.slot)
+  status_msg = string.format("Syncing %d/%d: %s…", load_done, load_total, label)
   ctx:invalidate()
   local ok, err = C.net:request({
     url = item.url,
     method = "GET",
     timeout_ms = 20000,
-    headers = { ["User-Agent"] = "ParchmentOS/2.3" },
+    headers = { ["User-Agent"] = "ParchmentOS/2.5" },
   }, function(cb_ctx, res)
     if not res or not res.ok then
       local why = res and (res.err or ("HTTP " .. tostring(res.status))) or "Network error"
       if why == "limit_exceeded" then why = "feed > 1 MB" end
       fetch_errs[#fetch_errs + 1] = label .. ": " .. tostring(why)
     else
-      local parsed, perr = parse_ics(res.body, item.src)
+      local parsed, perr = parse_ics(res.body, item.src, item.slot, label)
       if perr then
         fetch_errs[#fetch_errs + 1] = label .. ": " .. perr
       else
@@ -396,14 +483,18 @@ end
 
 local function refresh_all(ctx)
   if loading then return end
-  local gu, iu = get_url("google"), get_url("icloud")
+  local enabled = list_cals(true)
   load_queue = {}
   fetch_errs = {}
-  if gu ~= "" then load_queue[#load_queue + 1] = { src = "google", url = gu } end
-  if iu ~= "" then load_queue[#load_queue + 1] = { src = "icloud", url = iu } end
+  load_total = #enabled
+  load_done = 0
+  for _, c in ipairs(enabled) do
+    load_queue[#load_queue + 1] = c
+  end
   if #load_queue == 0 then
     view = "setup"
-    status_msg = "Add a Google or iOS/iCloud calendar link first."
+    setup_tab = "list"
+    status_msg = "Add or enable at least one calendar first."
     if ctx then ctx:invalidate() end
     return
   end
@@ -418,137 +509,256 @@ end
 
 local function filtered_events()
   local out = {}
+  local slot_f = nil
+  if filter:sub(1, 5) == "slot:" then
+    slot_f = tonumber(filter:sub(6))
+  end
   for _, ev in ipairs(events) do
-    if filter == "all" or ev.src == filter then
-      out[#out + 1] = ev
-    end
+    local keep = (filter == "all")
+      or (slot_f ~= nil and (ev.slot or 0) == slot_f)
+      or (slot_f == nil and ev.src == filter)
+    if keep then out[#out + 1] = ev end
   end
   return out
 end
 
-local function edit_cal_url(which, label)
-  local cur_v = get_url(which)
+local function add_cal_dialog(ctx)
+  local slot = find_empty_slot()
+  if not slot then
+    status_msg = "Maximum 10 calendars reached. Remove one first."
+    ctx:invalidate()
+    return
+  end
   C.input:text({
-    title = label .. " .ics URL",
-    text = cur_v,
+    title = "Calendar .ics / webcal:// URL",
+    text = "",
     max_bytes = 380,
     no_caps = true,
     hint = "https://... or webcal://...",
-    ok_label = "Save",
-  }, function(ctx, val)
-    if val ~= nil then
-      set_url(which, val)
-      status_msg = trim(val) == "" and (label .. " URL cleared.") or (label .. " URL saved.")
+    ok_label = "Next",
+  }, function(cb_ctx, raw_u)
+    local u = normalize_url(raw_u or "")
+    if u == "" then cb_ctx:invalidate(); return end
+    local lo = u:lower()
+    if lo:sub(1, 8) ~= "https://" and lo:sub(1, 7) ~= "http://" then
+      status_msg = "URL must start with https://, http://, or webcal://"
+      cb_ctx:invalidate()
+      return
     end
-    ctx:invalidate()
+    local src = detect_src(u)
+    local def = default_name(src, slot)
+    cb_ctx.input:text({
+      title = "Calendar Name",
+      text = def,
+      max_bytes = 24,
+      hint = "e.g. Personal, Work, Family",
+      ok_label = "Save",
+    }, function(cb2, nm)
+      local final_name = trim(nm or "")
+      if final_name == "" then final_name = def end
+      write_slot(slot, { name = final_name, src = src, url = u, on = true })
+      status_msg = "Added '" .. final_name .. "' (" .. src .. ")."
+      cb2:invalidate()
+    end)
   end)
+end
+
+local function src_badge(g, x, y, sz, src)
+  local letter = src == "google" and "G" or (src == "icloud" and "i" or "C")
+  local fill = (src == "google") and true or nil
+  g:rect(x, y, sz, sz, { radius = 6, fill = fill, line_width = 2 })
+  g:text(x, y, sz, sz, letter, {
+    font = C.fonts:size(sz > 24 and 14 or 13, { bold = true }),
+    align = "center", valign = "middle",
+    color = fill and 0 or 15,
+  })
 end
 
 local function draw_setup(g, W, H)
   local m = 12
-  button(g, m, m, 114, 46, "‹ Agenda", function() view = "agenda" end)
-  g:text(m + 122, m, W - 2 * m - 122, 46, "Calendar Setup",
-    { font = C.fonts:size(24, { bold = true }), valign = "middle" })
+  local cals = list_cals(false)
+  button(g, m, m, 110, 44, "‹ Agenda", function() view = "agenda" end, false, 17)
+  g:text(m + 118, m, W - 2 * m - 118, 44, "Calendar Setup",
+    { font = C.fonts:size(23, { bold = true }), valign = "middle" })
 
-  local y = m + 58
+  local y = m + 54
   local tw = (W - 2 * m - 8) // 2
-  button(g, m, y, tw, 44, "Google Calendar", function() setup_tab = "google" end, setup_tab == "google")
-  button(g, m + tw + 8, y, tw, 44, "iOS / iCloud", function() setup_tab = "icloud" end, setup_tab == "icloud")
-  y = y + 56
+  button(g, m, y, tw, 42, string.format("Calendars (%d/%d)", #cals, MAX_CALS),
+    function() setup_tab = "list" end, setup_tab == "list", 17)
+  button(g, m + tw + 8, y, tw, 42, "Setup Guide",
+    function() setup_tab = "guide" end, setup_tab == "guide", 17)
+  y = y + 52
 
-  local box_h = H - y - 134
-  g:rect(m, y, W - 2 * m, box_h, { radius = 14, line_width = 2 })
-  local dev_ip = (C.wifi and C.wifi.ip) and (C.wifi:ip() or "") or ""
-  local cal_url = (dev_ip ~= "") and ("http://" .. dev_ip .. "/calendar") or "http://parchment-os.local/calendar"
-  local steps
-  if setup_tab == "google" then
-    steps =
-      "Easiest: scan the Calendar QR code (Menu -> Files -> Calendar QR)\n" ..
-      "or open  " .. cal_url .. "  on your phone.\n\n" ..
-      "1. Open calendar.google.com (desktop site) -> Settings (gear).\n" ..
-      "2. Select your calendar -> Integrate calendar.\n" ..
-      "3. Copy \"Secret address in iCal format\" (.ics URL).\n" ..
-      "4. Paste on your phone (auto-detects) OR tap Enter URL below."
+  local cal_url = cal_url_hint()
+
+  if setup_tab == "list" then
+    local bot_area = 112
+    local list_h = H - y - bot_area - 8
+    g:rect(m, y, W - 2 * m, list_h, { radius = 14, line_width = 2 })
+
+    if #cals == 0 then
+      local msg =
+        "No calendars added yet.\n\n" ..
+        "Easiest way to add multiple calendars:\n" ..
+        "Open  " .. cal_url .. "  on your phone\n" ..
+        "(or scan QR: Menu -> Files -> Calendar QR)\n\n" ..
+        "Or tap + Add Calendar below."
+      g:text(m + 16, y + 16, W - 2 * m - 32, list_h - 32, msg,
+        { font = C.fonts:size(W > 500 and 18 or 16), align = "center", valign = "middle", wrap = true })
+    else
+      local nav_h = 34
+      local row_h = W > 500 and 48 or 54
+      local per = math.max(1, (list_h - nav_h - 14) // row_h)
+      local pages = math.max(1, (#cals + per - 1) // per)
+      if setup_page > pages then setup_page = pages end
+      if setup_page < 1 then setup_page = 1 end
+
+      for k = 1, per do
+        local c = cals[(setup_page - 1) * per + k]
+        if not c then break end
+        local ry = y + 8 + (k - 1) * row_h
+        src_badge(g, m + 10, ry + (row_h - 28) // 2, 28, c.src)
+        local del_w = 58
+        local tog_w = 62
+        local nm_w = W - 2 * m - 48 - del_w - tog_w - 22
+        local prov = c.src == "google" and "Google" or (c.src == "icloud" and "iOS" or "ICS")
+        g:text(m + 46, ry + 4, nm_w, row_h // 2, c.name,
+          { font = C.fonts:size(18, { bold = true }), valign = "bottom" })
+        g:text(m + 46, ry + row_h // 2, nm_w, row_h // 2 - 4, prov .. (c.on and " · active" or " · paused"),
+          { font = C.fonts:size(13), valign = "top" })
+        local tx = W - m - 10 - del_w - 6 - tog_w
+        button(g, tx, ry + 6, tog_w, row_h - 14, c.on and "ON" or "OFF", function()
+          c.on = not c.on
+          write_slot(c.slot, c)
+          status_msg = c.name .. (c.on and " enabled." or " paused.")
+        end, c.on, 14)
+        button(g, W - m - 10 - del_w, ry + 6, del_w, row_h - 14, "Del", function()
+          write_slot(c.slot, nil)
+          if filter == "slot:" .. tostring(c.slot) then filter = "all" end
+          status_msg = "Removed " .. c.name .. "."
+        end, false, 14)
+        if k < per then
+          g:line(m + 10, ry + row_h - 1, W - m - 10, ry + row_h - 1)
+        end
+      end
+
+      local ny = y + list_h - nav_h - 4
+      if pages > 1 then
+        button(g, m + 10, ny, 76, nav_h - 2, "‹ Prev", function() if setup_page > 1 then setup_page = setup_page - 1 end end, false, 14)
+        g:text(m + 90, ny, W - 2 * m - 180, nav_h - 2, string.format("Page %d/%d", setup_page, pages),
+          { font = C.fonts:size(14, { bold = true }), align = "center", valign = "middle" })
+        button(g, W - m - 86, ny, 76, nav_h - 2, "Next ›", function() if setup_page < pages then setup_page = setup_page + 1 end end, false, 14)
+      else
+        g:text(m + 12, ny, W - 2 * m - 24, nav_h - 2, "Phone manager: " .. cal_url,
+          { font = C.fonts:size(14), align = "center", valign = "middle" })
+      end
+    end
+
+    local by = H - 104
+    local b2 = (W - 2 * m - 10) // 2
+    button(g, m, by, b2, 44, "+ Add Calendar", function(ctx) add_cal_dialog(ctx) end, true, 17)
+    button(g, m + b2 + 10, by, b2, 44, "Phone Setup Guide", function() setup_tab = "guide" end, false, 16)
+    button(g, m, H - 52, W - 2 * m, 42, "Save & Sync All Enabled", function(ctx)
+      view = "agenda"
+      refresh_all(ctx)
+    end, false, 17)
   else
-    steps =
-      "Easiest: scan the Calendar QR code (Menu -> Files -> Calendar QR)\n" ..
-      "or open  " .. cal_url .. "  on your phone.\n\n" ..
-      "1. Open Apple Calendar on iPhone/iPad -> tap Calendars.\n" ..
-      "2. Tap (i) beside a calendar -> turn Public Calendar ON.\n" ..
-      "3. Tap Share Link -> Copy (webcal:// converts automatically).\n" ..
-      "4. Paste on your phone OR tap Enter URL below."
-  end
-  g:text(m + 16, y + 14, W - 2 * m - 32, box_h - 46, steps,
-    { font = C.fonts:size(W > 500 and 18 or 16), wrap = true })
-
-  local cur_u = get_url(setup_tab)
-  local badge = cur_u ~= "" and "Status: Saved on device (NVS)" or "Status: Not configured yet"
-  g:text(m + 16, y + box_h - 32, W - 2 * m - 32, 24, badge,
-    { font = C.fonts:size(16, { bold = true }) })
-
-  local by = H - 122
-  local b2 = (W - 2 * m - 10) // 2
-  local lbl = setup_tab == "google" and "Enter Google URL" or "Enter iCloud URL"
-  button(g, m, by, b2, 48, lbl, function()
-    edit_cal_url(setup_tab, setup_tab == "google" and "Google" or "iCloud")
-  end, true)
-  button(g, m + b2 + 10, by, b2, 48, "Clear URL", function()
-    set_url(setup_tab, "")
-    status_msg = (setup_tab == "google" and "Google" or "iCloud") .. " URL cleared."
-  end)
-
-  local by2 = H - 64
-  button(g, m, by2, W - 2 * m, 48, "Save & Sync Now", function(ctx)
-    view = "agenda"
-    refresh_all(ctx)
-  end, false)
-  if status_msg ~= "" then
-    g:text(m + 16, y + box_h - 54, W - 2 * m - 32, 22, status_msg,
-      { font = C.fonts:size(15), align = "right" })
+    -- Setup Guide tab
+    local gt_w = (W - 2 * m - 8) // 2
+    button(g, m, y, gt_w, 38, "Google Calendar", function() guide_tab = "google" end, guide_tab == "google", 16)
+    button(g, m + gt_w + 8, y, gt_w, 38, "iOS / iCloud", function() guide_tab = "icloud" end, guide_tab == "icloud", 16)
+    y = y + 46
+    local box_h = H - y - 64
+    g:rect(m, y, W - 2 * m, box_h, { radius = 14, line_width = 2 })
+    local steps
+    if guide_tab == "google" then
+      steps =
+        "Easiest for multiple calendars:\n" ..
+        "Open  " .. cal_url .. "  on your phone\n" ..
+        "or scan QR: Menu -> Files -> Calendar QR\n\n" ..
+        "1. Open calendar.google.com (desktop site).\n" ..
+        "2. Settings (gear) -> pick each calendar you want.\n" ..
+        "3. Scroll to \"Integrate calendar\".\n" ..
+        "4. Copy \"Secret address in iCal format\" (.ics).\n" ..
+        "5. Paste with a name (Work, Personal, etc.)\n" ..
+        "   Repeat for up to 10 calendars!"
+    else
+      steps =
+        "Easiest for multiple calendars:\n" ..
+        "Open  " .. cal_url .. "  on your phone\n" ..
+        "or scan QR: Menu -> Files -> Calendar QR\n\n" ..
+        "1. Open Apple Calendar on iPhone / iPad.\n" ..
+        "2. Tap Calendars -> tap (i) beside each calendar.\n" ..
+        "3. Turn Public Calendar ON -> Share Link -> Copy.\n" ..
+        "4. Paste with a name (Family, Home, etc.)\n" ..
+        "   webcal:// converts to https:// automatically."
+    end
+    g:text(m + 14, y + 12, W - 2 * m - 28, box_h - 24, steps,
+      { font = C.fonts:size(W > 500 and 17 or 15), wrap = true })
+    button(g, m, H - 52, W - 2 * m, 42, "‹ Back to Calendar List", function() setup_tab = "list" end, true, 17)
   end
 end
 
 local function draw_agenda(g, W, H)
   local m = 12
-  local has_g = get_url("google") ~= ""
-  local has_i = get_url("icloud") ~= ""
+  local cals = list_cals(false)
+  local has_any = #cals > 0
 
-  -- Top row: Filter tabs + Setup + Refresh
-  local bw_ref = W > 500 and 106 or 84
-  local bw_set = W > 500 and 92 or 76
+  -- Top row: Filter tabs + Setup + Sync
+  local bw_ref = W > 500 and 98 or 76
+  local bw_set = W > 500 and 92 or 74
   local tab_area = W - 2 * m - bw_ref - bw_set - 16
   local tw = (tab_area - 16) // 3
-  button(g, m, m, tw, 46, "All", function() filter = "all"; page = 1 end, filter == "all")
-  button(g, m + tw + 8, m, tw, 46, "Google", function() filter = "google"; page = 1 end, filter == "google")
-  button(g, m + 2 * (tw + 8), m, tw, 46, "iOS", function() filter = "icloud"; page = 1 end, filter == "icloud")
-  button(g, W - m - bw_ref - bw_set - 8, m, bw_set, 46, "Setup", function() view = "setup" end)
-  button(g, W - m - bw_ref, m, bw_ref, 46, loading and "…" or "Sync", function(ctx) refresh_all(ctx) end, true)
+  button(g, m, m, tw, 44, "All", function() filter = "all"; page = 1 end, filter == "all", 16)
+  button(g, m + tw + 8, m, tw, 44, "Google", function() filter = "google"; page = 1 end, filter == "google", 16)
+  button(g, m + 2 * (tw + 8), m, tw, 44, "iOS", function() filter = "icloud"; page = 1 end, filter == "icloud", 16)
+  button(g, W - m - bw_ref - bw_set - 8, m, bw_set, 44, "Setup", function() view = "setup"; setup_tab = "list" end, false, 16)
+  button(g, W - m - bw_ref, m, bw_ref, 44, loading and "…" or "Sync", function(ctx) refresh_all(ctx) end, true, 16)
 
-  local y = m + 56
-  local footer_h = 52
+  local y = m + 52
+
+  -- Optional per-calendar filter strip when >= 2 calendars are saved
+  if #cals >= 2 then
+    local chip_h = 30
+    local cx = m
+    local max_x = W - m
+    for _, c in ipairs(cals) do
+      local lbl = c.name:sub(1, 10)
+      local cw = math.max(58, math.min(118, #lbl * 10 + 18))
+      if cx + cw > max_x then break end
+      local key = "slot:" .. tostring(c.slot)
+      button(g, cx, y, cw, chip_h, lbl, function()
+        if filter == key then filter = "all" else filter = key end
+        page = 1
+      end, filter == key, 13)
+      cx = cx + cw + 6
+    end
+    y = y + chip_h + 6
+  end
+
+  local footer_h = 50
   local list = filtered_events()
   local d = local_now()
   local today_jd = ymd_to_days(d.year, d.month, d.day)
 
   if status_msg ~= "" then
-    g:text(m + 2, y, W - 2 * m - 4, 22, status_msg, { font = C.fonts:size(15) })
-    y = y + 24
-  elseif not has_g and not has_i then
-    g:text(m + 2, y, W - 2 * m - 4, 22, "No calendars linked — tap Setup to connect Google or iOS/iCloud.",
-      { font = C.fonts:size(15) })
-    y = y + 24
+    g:text(m + 2, y, W - 2 * m - 4, 22, status_msg, { font = C.fonts:size(14) })
+    y = y + 23
+  elseif not has_any then
+    g:text(m + 2, y, W - 2 * m - 4, 22, "No calendars linked — tap Setup to add up to 10 calendars.",
+      { font = C.fonts:size(14) })
+    y = y + 23
   end
 
   if #list == 0 then
-    local ch = H - y - footer_h - 12
+    local ch = H - y - footer_h - 10
     g:rect(m, y, W - 2 * m, ch, { radius = 14, line_width = 2 })
-    local dev_ip = (C.wifi and C.wifi.ip) and (C.wifi:ip() or "") or ""
-    local cal_url = (dev_ip ~= "") and ("http://" .. dev_ip .. "/calendar") or "http://parchment-os.local/calendar"
-    local msg = loading and "Downloading calendar feeds…"
-      or ((not has_g and not has_i) and ("Connect Google or iOS / iCloud Calendar in Setup.\n\nOpen on your phone:\n" .. cal_url .. "\n\nOr scan QR: Menu -> Files -> Calendar QR")
+    local cal_url = cal_url_hint()
+    local msg = loading and (status_msg ~= "" and status_msg or "Downloading calendar feeds…")
+      or ((not has_any) and ("Connect Google, iOS / iCloud, or .ics calendars.\n\nOpen on your phone:\n" .. cal_url .. "\n\nOr scan QR: Menu -> Files -> Calendar QR")
       or "No upcoming events in the next 14 days.")
     g:text(m + 20, y + 20, W - 2 * m - 40, ch - 40, msg,
-      { font = C.fonts:size(19), align = "center", valign = "middle", wrap = true })
+      { font = C.fonts:size(18), align = "center", valign = "middle", wrap = true })
   else
     -- Build display rows (day headers + event cards)
     local rows = {}
@@ -565,8 +775,8 @@ local function draw_agenda(g, W, H)
       rows[#rows + 1] = { kind = "ev", ev = ev }
     end
 
-    local rh = W > 500 and 52 or 62
-    local per = math.max(2, (H - y - footer_h - 8) // rh)
+    local rh = W > 500 and 50 or 58
+    local per = math.max(2, (H - y - footer_h - 6) // rh)
     local pages = math.max(1, (#rows + per - 1) // per)
     if page > pages then page = pages end
     if page < 1 then page = 1 end
@@ -581,20 +791,21 @@ local function draw_agenda(g, W, H)
       else
         local ev = r.ev
         local tm = ev.allday and "All day" or fmt_time(ev.hh, ev.mi)
-        local badge = ev.src == "google" and "G" or "i"
-        g:rect(m, ry + 2, 26, 26, { radius = 6, fill = (ev.src == "google") and true or nil, line_width = 2 })
-        g:text(m, ry + 2, 26, 26, badge, {
-          font = C.fonts:size(14, { bold = true }),
-          align = "center", valign = "middle",
-          color = (ev.src == "google") and 0 or 15,
-        })
+        src_badge(g, m, ry + 3, 26, ev.src)
         local time_w = W > 500 and 86 or 76
-        g:text(m + 34, ry + 4, time_w, 24, tm, { font = C.fonts:size(16, { bold = true }) })
+        g:text(m + 34, ry + 5, time_w, 24, tm, { font = C.fonts:size(16, { bold = true }) })
         local tx = m + 34 + time_w + 6
         local tw_ev = W - m - tx
-        g:text(tx, ry + 3, tw_ev, 26, ev.title, { font = C.fonts:size(19, { bold = true }) })
+        g:text(tx, ry + 2, tw_ev, 25, ev.title, { font = C.fonts:size(18, { bold = true }) })
+        local sub = ""
+        if ev.cal_name and ev.cal_name ~= "" and #cals >= 2 then
+          sub = "[" .. ev.cal_name .. "]"
+        end
         if ev.loc and ev.loc ~= "" then
-          g:text(tx, ry + 28, tw_ev, 20, ev.loc, { font = C.fonts:size(14) })
+          sub = sub ~= "" and (sub .. " · " .. ev.loc) or ev.loc
+        end
+        if sub ~= "" then
+          g:text(tx, ry + 27, tw_ev, 20, sub, { font = C.fonts:size(13) })
         end
       end
     end
@@ -610,7 +821,7 @@ local function draw_agenda(g, W, H)
 
   local fy = H - footer_h
   local b2 = (W - 2 * m - 10) // 2
-  button(g, m, fy, b2, 42, "Setup Instructions", function() view = "setup" end, true)
+  button(g, m, fy, b2, 42, "Manage Calendars", function() view = "setup"; setup_tab = "list" end, true)
   button(g, m + b2 + 10, fy, b2, 42, "Refresh", function(ctx) refresh_all(ctx) end)
 end
 
@@ -652,9 +863,11 @@ end
 
 function on_load(ctx)
   C = ctx
+  migrate_cals()
   load_cache()
-  local has_any = (get_url("google") ~= "" or get_url("icloud") ~= "")
-  view = has_any and "agenda" or "setup"
+  local has_any = #list_cals(true) > 0
+  view = (#list_cals(false) > 0) and "agenda" or "setup"
+  setup_tab = "list"
   if has_any and #events == 0 then
     refresh_all(ctx)
   end

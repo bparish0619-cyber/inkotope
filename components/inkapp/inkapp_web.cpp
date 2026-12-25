@@ -183,17 +183,10 @@ small{color:#555}
   <button id="aiSave" onclick="saveAi()">Save AI Settings</button>
 </div>
 <div class="card" id="calCard">
-  <b>Calendar Feeds (Google &amp; iOS / iCloud)</b> <small id="calStatus"></small>
-  <p class="intro" style="margin-top:4px">Paste your private <code>.ics</code> links here (stored strictly in device NVS flash, never returned to the browser). <code>webcal://</code> links from iPhone/iCloud are converted to <code>https://</code> automatically. <a href="/calendar"><b>Open dedicated phone setup &rarr;</b></a></p>
-  <div class="ai-grid">
-    <span>Google Calendar <span id="calOkGoogle" class="badge-no">missing</span></span>
-    <input type="password" id="calUrlGoogle" placeholder="https://calendar.google.com/.../basic.ics" autocomplete="off">
-    <button onclick="clearCal('google')">Clear</button>
-    <span>iOS / iCloud <span id="calOkIcloud" class="badge-no">missing</span></span>
-    <input type="password" id="calUrlIcloud" placeholder="webcal://p01-caldav.icloud.com/..." autocomplete="off">
-    <button onclick="clearCal('icloud')">Clear</button>
-  </div>
-  <button id="calSave" onclick="saveCal()">Save Calendar Links</button>
+  <b>Calendar Feeds (up to 10 calendars)</b> <small id="calStatus"></small>
+  <p class="intro" style="margin-top:4px">Sync multiple Google, Apple iOS/iCloud, or <code>.ics</code> calendars. URLs stay strictly in device NVS flash and are never returned to the browser. <a href="/calendar"><b>Manage all calendars &rarr;</b></a></p>
+  <div id="calList" style="font-size:14px;margin:8px 0"></div>
+  <a href="/calendar" style="display:inline-block;padding:7px 14px;border:2px solid #111;border-radius:10px;background:#111;color:#fff;text-decoration:none;font-size:14px;font-weight:700">Open Calendar Manager &rarr;</a>
 </div>
 <div class="card" id="list">…</div>
 </main>
@@ -340,23 +333,24 @@ async function loadCal(){
     const r=await fetch('/files/api/calendar');
     if(!r.ok)return;
     const j=await r.json();
-    setKeyBadge('calOkGoogle',!!j.google_url);
-    setKeyBadge('calOkIcloud',!!j.icloud_url);
+    const list=j.calendars||[];
+    $('calStatus').textContent=list.length?('('+list.length+' / '+(j.max||10)+' saved)'):'';
+    const box=$('calList');
+    box.innerHTML='';
+    if(!list.length){box.innerHTML='<small>No calendars added yet.</small>';return}
+    for(const c of list){
+      const d=document.createElement('div');
+      d.style.cssText='padding:4px 0;border-bottom:1px solid #eee;display:flex;justify-content:space-between;gap:8px';
+      const prov=c.src==='icloud'?'iOS/iCloud':c.src==='google'?'Google':'ICS';
+      const nm=document.createElement('span');
+      nm.textContent=c.name+' ('+prov+')';
+      if(!c.on)nm.style.color='#888';
+      const st=document.createElement('span');
+      st.className=c.on?'badge-ok':'badge-no';
+      st.textContent=c.on?'on':'off';
+      d.append(nm,st);box.append(d);
+    }
   }catch(e){}
-}
-async function saveCal(extra){
-  const body=Object.assign({
-    google_url:$('calUrlGoogle').value.trim(),
-    icloud_url:$('calUrlIcloud').value.trim()
-  },extra||{});
-  const r=await fetch('/files/api/calendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let j;try{j=JSON.parse(await r.text())}catch(e){j={ok:false,msg:'HTTP '+r.status}}
-  $('calStatus').textContent=j.ok?'Saved':'Error: '+j.msg;
-  if(j.ok){$('calUrlGoogle').value='';$('calUrlIcloud').value='';loadCal()}
-}
-async function clearCal(which){
-  if(!confirm('Remove saved '+which+' calendar URL from this device?'))return;
-  const x={};x['clear_'+which]=true;await saveCal(x);
 }
 go('/');loadTodos();loadAi();loadCal();
 </script></body></html>)HTML";
@@ -370,17 +364,24 @@ static const char CAL_PAGE[] = R"HTML(<!DOCTYPE html>
 body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f7f7f5;color:#111;line-height:1.5}
 header{background:#111;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center}
 header .b{background:#fff;color:#111;padding:2px 8px;border-radius:6px;font-weight:800;font-size:12px;margin-right:8px}
-main{max-width:560px;margin:18px auto;padding:0 14px 40px}
+main{max-width:580px;margin:18px auto;padding:0 14px 40px}
 .card{background:#fff;border:2px solid #111;border-radius:14px;padding:18px;margin-bottom:14px}
-h2{margin:0 0 8px;font-size:18px}
+h2{margin:0 0 8px;font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 p.m{color:#444;font-size:14px;margin:4px 0 12px}
-input{width:100%;padding:12px;border:2px solid #111;border-radius:10px;font-size:15px;margin-bottom:10px}
-button{font:inherit;font-weight:700;padding:11px 16px;border-radius:10px;border:2px solid #111;background:#fff;color:#111;cursor:pointer}
-button.p{background:#111;color:#fff;width:100%}
-.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #e5e5e5}
+input{width:100%;padding:11px 12px;border:2px solid #111;border-radius:10px;font-size:15px;margin-bottom:10px}
+button{font:inherit;font-weight:700;padding:9px 12px;border-radius:10px;border:2px solid #111;background:#fff;color:#111;cursor:pointer;font-size:14px}
+button.p{background:#111;color:#fff;width:100%;padding:12px 16px;font-size:15px}
+button.sm{padding:6px 10px;font-size:13px;border-radius:8px}
+button.on{background:#111;color:#fff}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid #e5e5e5}
 .row:last-child{border-bottom:0}
-.ok{background:#111;color:#fff;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700}
-.no{border:1px solid #888;color:#666;padding:2px 8px;border-radius:99px;font-size:12px}
+.info{display:flex;align-items:center;gap:8px;min-width:140px;flex:1}
+.acts{display:flex;gap:6px;align-items:center}
+.tag{display:inline-block;padding:1px 7px;border:1px solid #111;border-radius:99px;font-size:11px;font-weight:700}
+.tag.g{background:#111;color:#fff}
+.tag.i{background:#fff;color:#111}
+.tag.c{background:#eee;color:#111}
+.off{color:#777;text-decoration:line-through}
 details{border:1px solid #ccc;border-radius:10px;padding:10px 12px;margin-top:10px;background:#fafaf8}
 summary{font-weight:700;cursor:pointer}
 ol{margin:8px 0 2px 18px;padding:0;font-size:14px}
@@ -388,67 +389,99 @@ li{margin-bottom:5px}
 #msg{font-weight:700;font-size:14px;margin-top:10px;min-height:20px}
 a{color:#111;font-weight:700}
 </style></head><body>
-<header><div><span class="b">PARCHMENT OS</span>Calendar Setup</div><a href="/files" style="color:#fff;font-size:13px">Files &amp; AI &rarr;</a></header>
+<header><div><span class="b">PARCHMENT OS</span>Calendars</div><a href="/files" style="color:#fff;font-size:13px">Files &amp; AI &rarr;</a></header>
 <main>
 <div class="card">
-  <h2>Quick Add (Auto-Detect)</h2>
-  <p class="m">Paste either a <b>Google Calendar</b> secret <code>.ics</code> address or an <b>iPhone / iCloud</b> <code>webcal://</code> link. We detect the provider and convert <code>webcal://</code> to <code>https://</code> automatically.</p>
-  <input type="text" id="smart" placeholder="Paste Google or iCloud calendar URL here..." autocomplete="off" autocapitalize="none" spellcheck="false">
-  <button class="p" onclick="quickSave()">Save Calendar Link</button>
+  <h2><span>Add a Calendar</span><small id="cnt" style="font-size:13px;color:#555;font-weight:600">0 / 10</small></h2>
+  <p class="m">Add up to <b>10 calendars</b> — mix Google, iPhone/iCloud, or any standard <code>.ics</code> feed. Provider is auto-detected and <code>webcal://</code> converts to <code>https://</code> automatically.</p>
+  <input type="text" id="cname" maxlength="24" placeholder="Name (optional, e.g. Personal, Work, Family)" autocomplete="off">
+  <input type="text" id="curl" placeholder="Paste Google, iCloud, or .ics URL here..." autocomplete="off" autocapitalize="none" spellcheck="false">
+  <button class="p" onclick="addCal()">+ Add Calendar</button>
   <div id="msg"></div>
 </div>
 <div class="card">
-  <h2>Saved on Sticky</h2>
-  <div class="row"><span><b>Google Calendar</b> <span id="bg" class="no">missing</span></span><button onclick="clr('google')">Clear</button></div>
-  <div class="row"><span><b>iOS / iCloud</b> <span id="bi" class="no">missing</span></span><button onclick="clr('icloud')">Clear</button></div>
-  <p class="m" style="margin:10px 0 0">Links stay strictly in device flash (NVS) and are never sent back to this page. After saving, open <b>Calendar</b> on the Sticky and tap <b>Sync</b>.</p>
+  <h2>Synced Calendars</h2>
+  <div id="list"><p class="m" style="margin:4px 0">Loading...</p></div>
+  <p class="m" style="margin:12px 0 0">Secret URLs stay strictly in device flash (NVS) and are never sent back to this page. After editing, open <b>Calendar</b> on the Sticky and tap <b>Sync</b>.</p>
 </div>
 <div class="card">
   <h2>Where to Copy Your Link</h2>
-  <details open><summary>Google Calendar</summary>
+  <details open><summary>Google Calendar (repeat for each calendar)</summary>
     <ol>
       <li>Open <a href="https://calendar.google.com" target="_blank">calendar.google.com</a> (use desktop view on mobile).</li>
-      <li>Tap the <b>gear icon &rarr; Settings</b>, then pick your calendar under <i>Settings for my calendars</i>.</li>
+      <li>Tap the <b>gear icon &rarr; Settings</b>, then pick a calendar under <i>Settings for my calendars</i>.</li>
       <li>Scroll down to <b>Integrate calendar</b>.</li>
       <li>Copy <b>Secret address in iCal format</b> (ends in <code>basic.ics</code>).</li>
-      <li>Paste it in the box above and tap <b>Save Calendar Link</b>.</li>
+      <li>Enter a short label (e.g. <i>Work</i>), paste the URL above, and tap <b>+ Add Calendar</b>.</li>
     </ol>
   </details>
   <details><summary>iPhone / iPad (iCloud Calendar)</summary>
     <ol>
       <li>Open the Apple <b>Calendar</b> app on your iPhone or iPad.</li>
-      <li>Tap <b>Calendars</b> at the bottom, then tap <b>(i)</b> beside the calendar you want.</li>
+      <li>Tap <b>Calendars</b> at the bottom, then tap <b>(i)</b> beside a calendar.</li>
       <li>Turn on <b>Public Calendar</b>, then tap <b>Share Link&hellip; &rarr; Copy</b>.</li>
-      <li>Paste the <code>webcal://</code> or <code>https://</code> link above and tap <b>Save Calendar Link</b>.</li>
+      <li>Enter a short label (e.g. <i>Family</i>), paste the <code>webcal://</code> or <code>https://</code> link above, and tap <b>+ Add Calendar</b>.</li>
+    </ol>
+  </details>
+  <details><summary>Other .ics Feeds (Outlook, Nextcloud, Sports, Holidays)</summary>
+    <ol>
+      <li>Copy any public or secret <code>.ics</code> URL from your calendar service.</li>
+      <li>Paste it above with a label and tap <b>+ Add Calendar</b>.</li>
     </ol>
   </details>
 </div>
 </main>
 <script>
 const $=i=>document.getElementById(i);
-function badge(id,ok){const e=$(id);e.textContent=ok?'saved':'missing';e.className=ok?'ok':'no'}
+function say(t,err){const m=$('msg');m.textContent=t;m.style.color=err?'#b00':'#111'}
+function render(j){
+  const arr=j.calendars||[],max=j.max||10;
+  $('cnt').textContent=arr.length+' / '+max;
+  const el=$('list');el.innerHTML='';
+  if(!arr.length){el.innerHTML='<p class="m" style="margin:6px 0">No calendars saved yet. Add one above!</p>';return}
+  for(const c of arr){
+    const row=document.createElement('div');row.className='row';
+    const info=document.createElement('div');info.className='info';
+    const badge=document.createElement('span');
+    badge.className='tag '+(c.src==='google'?'g':(c.src==='icloud'?'i':'c'));
+    badge.textContent=c.src==='google'?'Google':(c.src==='icloud'?'iOS':'ICS');
+    const nm=document.createElement('b');nm.textContent=c.name;
+    if(!c.on)nm.className='off';
+    info.append(badge,nm);
+    const acts=document.createElement('div');acts.className='acts';
+    const tog=document.createElement('button');
+    tog.className='sm'+(c.on?' on':'');
+    tog.textContent=c.on?'On':'Off';
+    tog.onclick=()=>api({action:'toggle',slot:c.slot,on:!c.on},c.name+(c.on?' paused.':' enabled.'));
+    const ren=document.createElement('button');
+    ren.className='sm';ren.textContent='Rename';
+    ren.onclick=()=>{const n=prompt('New name for calendar:',c.name);if(n&&n.trim())api({action:'rename',slot:c.slot,name:n.trim()},'Renamed to '+n.trim()+'.')};
+    const del=document.createElement('button');
+    del.className='sm';del.textContent='Remove';
+    del.onclick=()=>{if(confirm('Remove "'+c.name+'" from Sticky?'))api({action:'delete',slot:c.slot},'Removed '+c.name+'.')};
+    acts.append(tog,ren,del);
+    row.append(info,acts);el.append(row);
+  }
+}
 async function load(){
-  try{const r=await fetch('/files/api/calendar');if(!r.ok)return;const j=await r.json();badge('bg',!!j.google_url);badge('bi',!!j.icloud_url)}catch(e){}
+  try{const r=await fetch('/files/api/calendar');if(!r.ok)return;render(await r.json())}catch(e){}
 }
-async function post(body,label){
-  const r=await fetch('/files/api/calendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let j;try{j=await r.json()}catch(e){j={ok:false,msg:'HTTP '+r.status}}
-  $('msg').textContent=j.ok?('✓ '+label):('Error: '+j.msg);
-  if(j.ok)load();
+async function api(body,okMsg){
+  try{
+    const r=await fetch('/files/api/calendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    let j;try{j=await r.json()}catch(e){j={ok:false,msg:'HTTP '+r.status}}
+    if(j.ok){say('✓ '+(okMsg||j.msg||'Saved'));render(j);return true}
+    say('Error: '+(j.msg||'failed'),true);return false;
+  }catch(e){say('Network error',true);return false}
 }
-async function quickSave(){
-  let u=$('smart').value.trim().replace(/^["']|["']$/g,'').replace(/\s+/g,'');
-  if(!u){$('msg').textContent='Paste a calendar link first.';return}
+async function addCal(){
+  const name=$('cname').value.trim();
+  let u=$('curl').value.trim().replace(/^["']|["']$/g,'').replace(/\s+/g,'');
+  if(!u){say('Paste a calendar link first.',true);return}
   if(/^webcal:\/\//i.test(u))u='https://'+u.slice(9);
-  if(!/^https?:\/\//i.test(u)){$('msg').textContent='Link must start with https:// or webcal://';return}
-  const isApple=/icloud\.com|apple\.com/i.test(u);
-  const body=isApple?{icloud_url:u}:{google_url:u};
-  await post(body,(isApple?'iOS / iCloud':'Google')+' calendar saved! Open Calendar on Sticky -> Sync.');
-  $('smart').value='';
-}
-async function clr(which){
-  if(!confirm('Clear saved '+which+' calendar URL?'))return;
-  const b={};b['clear_'+which]=true;await post(b,(which==='icloud'?'iOS / iCloud':'Google')+' cleared.');
+  if(!/^https?:\/\//i.test(u)){say('Link must start with https://, http://, or webcal://',true);return}
+  const ok=await api({action:'add',name:name,url:u},'Calendar added! Open Calendar on Sticky -> Sync.');
+  if(ok){$('cname').value='';$('curl').value=''}
 }
 load();
 </script></body></html>)HTML";
@@ -590,52 +623,209 @@ class FileHandler : public AsyncWebHandler {
       this->reply_(request, 503, false, "runtime unavailable");
       return;
     }
+    static constexpr int MAX_CALS = 10;
+    auto slot_key = [](int idx) { return "cal_" + std::to_string(idx); };
+    auto ascii_lower = [](std::string s) {
+      for (char &ch : s) if (ch >= 'A' && ch <= 'Z') ch = (char) (ch + 32);
+      return s;
+    };
+    auto clean_url = [&](const std::string &in) -> std::string {
+      std::string r;
+      for (char c : in) {
+        if ((unsigned char) c >= 0x20 && c != ' ' && c != '\t' && c != '\r' && c != '\n' && r.size() < 480)
+          r += c;
+      }
+      if (r.size() >= 9 && ascii_lower(r.substr(0, 9)) == "webcal://")
+        r = "https://" + r.substr(9);
+      return r;
+    };
+    auto detect_src = [&](const std::string &u) -> std::string {
+      std::string lo = ascii_lower(u);
+      if (lo.find("icloud.com") != std::string::npos || lo.find("apple.com") != std::string::npos)
+        return "icloud";
+      if (lo.find("google.com") != std::string::npos || lo.find("googleusercontent.com") != std::string::npos)
+        return "google";
+      return "ics";
+    };
+    auto clean_name = [](const std::string &in, const std::string &fallback) -> std::string {
+      std::string r;
+      for (char c : in) {
+        if ((unsigned char) c >= 0x20 && c != 0x7f && r.size() < 24)
+          r += c;
+      }
+      while (!r.empty() && r.back() == ' ') r.pop_back();
+      size_t i = 0;
+      while (i < r.size() && r[i] == ' ') i++;
+      if (i) r = r.substr(i);
+      return r.empty() ? fallback : r;
+    };
+    struct CalSlot { std::string name, src, url; bool on{true}; };
+    auto read_slot = [&](int idx, CalSlot &out) -> bool {
+      std::string raw = app->pref_get(slot_key(idx));
+      if (raw.empty()) return false;
+      JsonDocument d = json::parse_json(reinterpret_cast<const uint8_t *>(raw.data()), raw.size());
+      JsonObject o = d.as<JsonObject>();
+      if (o.isNull() || !o["url"].is<const char *>()) return false;
+      out.url = clean_url(o["url"].as<std::string>());
+      if (out.url.empty()) return false;
+      out.src = o["src"].is<const char *>() ? o["src"].as<std::string>() : detect_src(out.url);
+      if (out.src != "google" && out.src != "icloud" && out.src != "ics") out.src = detect_src(out.url);
+      std::string def_name = out.src == "icloud" ? "iCloud" : (out.src == "google" ? "Google" : ("Calendar " + std::to_string(idx + 1)));
+      out.name = o["name"].is<const char *>() ? clean_name(o["name"].as<std::string>(), def_name) : def_name;
+      out.on = o["on"].is<bool>() ? o["on"].as<bool>() : true;
+      return true;
+    };
+    auto write_slot = [&](int idx, const CalSlot &s) {
+      JsonDocument d;
+      d["name"] = s.name;
+      d["src"] = s.src;
+      d["url"] = s.url;
+      d["on"] = s.on;
+      std::string ser;
+      serializeJson(d, ser);
+      app->pref_set(slot_key(idx), ser);
+    };
+    auto find_empty = [&]() -> int {
+      CalSlot tmp;
+      for (int i = 0; i < MAX_CALS; i++) {
+        if (!read_slot(i, tmp)) return i;
+      }
+      return -1;
+    };
+    auto send_state = [&](int code, bool ok, const std::string &msg) {
+      JsonDocument out;
+      out["ok"] = ok;
+      out["max"] = MAX_CALS;
+      if (!msg.empty()) out["msg"] = msg;
+      JsonArray arr = out["calendars"].to<JsonArray>();
+      bool has_g = false, has_i = false;
+      for (int i = 0; i < MAX_CALS; i++) {
+        CalSlot cs;
+        if (!read_slot(i, cs)) continue;
+        if (cs.src == "google") has_g = true;
+        if (cs.src == "icloud") has_i = true;
+        JsonObject it = arr.add<JsonObject>();
+        it["slot"] = i;
+        it["name"] = cs.name;
+        it["src"] = cs.src;
+        it["on"] = cs.on;
+      }
+      out["google_url"] = has_g;
+      out["icloud_url"] = has_i;
+      std::string body;
+      serializeJson(out, body);
+      request->send(code, "application/json", body.c_str());
+    };
+
+    // One-time migration from legacy single-slot Google/iCloud URLs
+    if (app->pref_get("cal_v2") != "1") {
+      std::string lg = clean_url(app->pref_get("cal_google_url"));
+      if (!lg.empty()) {
+        int s = find_empty();
+        if (s >= 0) write_slot(s, {"Google", "google", lg, true});
+      }
+      std::string li = clean_url(app->pref_get("cal_icloud_url"));
+      if (!li.empty()) {
+        int s = find_empty();
+        if (s >= 0) write_slot(s, {"iCloud", "icloud", li, true});
+      }
+      app->pref_set("cal_v2", "1");
+    }
+
     if (request->method() == HTTP_POST) {
       if (this->upload_.empty() || this->upload_.size() > 4096) {
         this->upload_.clear();
-        this->reply_(request, 400, false, "invalid JSON payload");
+        send_state(400, false, "invalid JSON payload");
         return;
       }
       JsonDocument doc = json::parse_json(reinterpret_cast<const uint8_t *>(this->upload_.data()), this->upload_.size());
       this->upload_.clear();
       JsonObject o = doc.as<JsonObject>();
       if (o.isNull()) {
-        this->reply_(request, 400, false, "could not parse JSON");
+        send_state(400, false, "could not parse JSON");
         return;
       }
-      auto clean_url = [](const std::string &in) -> std::string {
-        std::string r;
-        for (char c : in) {
-          if ((unsigned char) c >= 0x20 && c != ' ' && c != '\t' && c != '\r' && c != '\n' && r.size() < 480)
-            r += c;
+      std::string action = o["action"].is<const char *>() ? o["action"].as<std::string>() : "";
+      if (action == "add") {
+        std::string u = o["url"].is<const char *>() ? clean_url(o["url"].as<std::string>()) : "";
+        std::string ulo = ascii_lower(u);
+        if (u.empty() || (ulo.rfind("https://", 0) != 0 && ulo.rfind("http://", 0) != 0)) {
+          send_state(400, false, "URL must start with https://, http://, or webcal://");
+          return;
         }
-        if (r.size() >= 9) {
-          std::string lo = r.substr(0, 9);
-          for (char &ch : lo) if (ch >= 'A' && ch <= 'Z') ch = (char) (ch + 32);
-          if (lo == "webcal://") r = "https://" + r.substr(9);
+        int slot = find_empty();
+        if (slot < 0) {
+          send_state(400, false, "Maximum 10 calendars reached");
+          return;
         }
-        return r;
-      };
-      if (o["clear_google"].as<bool>()) app->pref_set("cal_google_url", "");
-      else if (o["google_url"].is<const char *>()) {
+        std::string src = detect_src(u);
+        std::string def_name = src == "icloud" ? "iCloud" : (src == "google" ? "Google" : ("Calendar " + std::to_string(slot + 1)));
+        std::string nm = o["name"].is<const char *>() ? clean_name(o["name"].as<std::string>(), def_name) : def_name;
+        write_slot(slot, {nm, src, u, true});
+        send_state(200, true, "Calendar added");
+        return;
+      }
+      if (action == "toggle") {
+        int slot = o["slot"].is<int>() ? o["slot"].as<int>() : -1;
+        CalSlot cs;
+        if (slot < 0 || slot >= MAX_CALS || !read_slot(slot, cs)) {
+          send_state(404, false, "Calendar not found");
+          return;
+        }
+        cs.on = o["on"].is<bool>() ? o["on"].as<bool>() : !cs.on;
+        write_slot(slot, cs);
+        send_state(200, true, cs.on ? "Calendar enabled" : "Calendar paused");
+        return;
+      }
+      if (action == "rename") {
+        int slot = o["slot"].is<int>() ? o["slot"].as<int>() : -1;
+        CalSlot cs;
+        if (slot < 0 || slot >= MAX_CALS || !read_slot(slot, cs)) {
+          send_state(404, false, "Calendar not found");
+          return;
+        }
+        cs.name = clean_name(o["name"].is<const char *>() ? o["name"].as<std::string>() : "", cs.name);
+        write_slot(slot, cs);
+        send_state(200, true, "Calendar renamed");
+        return;
+      }
+      if (action == "delete") {
+        int slot = o["slot"].is<int>() ? o["slot"].as<int>() : -1;
+        if (slot < 0 || slot >= MAX_CALS) {
+          send_state(400, false, "Invalid calendar slot");
+          return;
+        }
+        app->pref_set(slot_key(slot), "");
+        send_state(200, true, "Calendar removed");
+        return;
+      }
+      // Legacy fallback payloads (google_url / icloud_url / clear_google / clear_icloud)
+      if (o["clear_google"].as<bool>()) {
+        app->pref_set("cal_google_url", "");
+        CalSlot cs;
+        for (int i = 0; i < MAX_CALS; i++) if (read_slot(i, cs) && cs.src == "google") app->pref_set(slot_key(i), "");
+      } else if (o["google_url"].is<const char *>()) {
         std::string u = clean_url(o["google_url"].as<std::string>());
-        if (!u.empty()) app->pref_set("cal_google_url", u);
+        if (!u.empty()) {
+          int slot = find_empty();
+          if (slot >= 0) write_slot(slot, {"Google", "google", u, true});
+        }
       }
-      if (o["clear_icloud"].as<bool>()) app->pref_set("cal_icloud_url", "");
-      else if (o["icloud_url"].is<const char *>()) {
+      if (o["clear_icloud"].as<bool>()) {
+        app->pref_set("cal_icloud_url", "");
+        CalSlot cs;
+        for (int i = 0; i < MAX_CALS; i++) if (read_slot(i, cs) && cs.src == "icloud") app->pref_set(slot_key(i), "");
+      } else if (o["icloud_url"].is<const char *>()) {
         std::string u = clean_url(o["icloud_url"].as<std::string>());
-        if (!u.empty()) app->pref_set("cal_icloud_url", u);
+        if (!u.empty()) {
+          int slot = find_empty();
+          if (slot >= 0) write_slot(slot, {"iCloud", "icloud", u, true});
+        }
       }
-      this->reply_(request, 200, true, "Calendar links saved");
+      send_state(200, true, "Calendar links saved");
       return;
     }
-    JsonDocument out;
-    out["ok"] = true;
-    out["google_url"] = !app->pref_get("cal_google_url").empty();
-    out["icloud_url"] = !app->pref_get("cal_icloud_url").empty();
-    std::string body;
-    serializeJson(out, body);
-    request->send(200, "application/json", body.c_str());
+    send_state(200, true, "");
   }
 
   void handleRequest(AsyncWebServerRequest *request) override {
