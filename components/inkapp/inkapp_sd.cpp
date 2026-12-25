@@ -602,6 +602,143 @@ static bool mkdirs_(const std::string &abs) {
   return mkdir(abs.c_str(), 0775) == 0 || errno == EEXIST;
 }
 
+bool sd_panel_busy() { return panel_busy_(); }
+
+bool sd_file_create(const std::string &rel, const uint8_t *data, size_t n, std::string &err) {
+  std::string abs;
+  if (!sd_ready() || !sd_path(rel, abs)) {
+    err = g_status;
+    return false;
+  }
+  size_t slash = abs.rfind('/');
+  if (slash != std::string::npos && slash > 0)
+    mkdirs_(abs.substr(0, slash));
+  FILE *f = open_(abs, "wb", err);
+  if (f == nullptr) {
+    sd_release();
+    return false;
+  }
+  bool ok = true;
+  if (data != nullptr && n > 0 && fwrite_safe_(reinterpret_cast<const char *>(data), n, f) != n) {
+    ok = false;
+    err = "write error (card full?)";
+  }
+  if (fclose(f) != 0 && ok) {
+    ok = false;
+    err = "write error";
+  }
+  update_status_();
+  sd_release();
+  return ok;
+}
+
+bool sd_file_append(const std::string &rel, const uint8_t *data, size_t n, std::string &err) {
+  if (n == 0)
+    return true;
+  std::string abs;
+  if (!sd_ready()) {
+    err = g_status;
+    return false;
+  }
+  if (!sd_path(rel, abs)) {
+    err = "invalid path";
+    return false;
+  }
+  FILE *f = open_(abs, "ab", err);
+  if (f == nullptr) {
+    sd_release();
+    return false;
+  }
+  bool ok = (fwrite_safe_(reinterpret_cast<const char *>(data), n, f) == n);
+  if (!ok)
+    err = "write error (card full?)";
+  if (fclose(f) != 0 && ok) {
+    ok = false;
+    err = "write error";
+  }
+  sd_release();
+  return ok;
+}
+
+bool sd_file_patch(const std::string &rel, size_t off, const uint8_t *data, size_t n, std::string &err) {
+  std::string abs;
+  if (!sd_ready() || !sd_path(rel, abs)) {
+    err = g_status;
+    return false;
+  }
+  FILE *f = open_(abs, "r+b", err);
+  if (f == nullptr) {
+    sd_release();
+    return false;
+  }
+  bool ok = (fseek(f, (long) off, SEEK_SET) == 0);
+  if (!ok) {
+    err = "seek error";
+  } else if (fwrite_safe_(reinterpret_cast<const char *>(data), n, f) != n) {
+    ok = false;
+    err = "write error";
+  }
+  if (fclose(f) != 0 && ok) {
+    ok = false;
+    err = "write error";
+  }
+  sd_release();
+  return ok;
+}
+
+bool sd_file_read_into(const std::string &rel, size_t off, uint8_t *dst, size_t n, size_t &got, std::string &err) {
+  got = 0;
+  std::string abs;
+  if (!sd_ready() || !sd_path(rel, abs)) {
+    err = g_status;
+    return false;
+  }
+  FILE *f = open_(abs, "rb", err);
+  if (f == nullptr) {
+    sd_release();
+    return false;
+  }
+  bool ok = (off == 0 || fseek(f, (long) off, SEEK_SET) == 0);
+  if (!ok) {
+    err = "seek error";
+  } else {
+    got = fread_safe_(reinterpret_cast<char *>(dst), n, f);
+    if (ferror(f)) {
+      ok = false;
+      err = "read error";
+    }
+  }
+  fclose(f);
+  sd_release();
+  return ok;
+}
+
+bool sd_file_rename(const std::string &from_rel, const std::string &to_rel, std::string &err) {
+  std::string fa, ta;
+  if (!sd_ready() || !sd_path(from_rel, fa) || !sd_path(to_rel, ta)) {
+    err = g_status;
+    return false;
+  }
+  size_t slash = ta.rfind('/');
+  if (slash != std::string::npos && slash > 0)
+    mkdirs_(ta.substr(0, slash));
+  unlink(ta.c_str());
+  bool ok = (rename(fa.c_str(), ta.c_str()) == 0);
+  if (!ok)
+    err = std::string("rename failed: ") + strerror(errno);
+  sd_release();
+  return ok;
+}
+
+bool sd_file_remove(const std::string &rel) {
+  std::string abs;
+  if (!sd_ready() || !sd_path(rel, abs))
+    return false;
+  bool ok = (unlink(abs.c_str()) == 0);
+  sd_release();
+  return ok;
+}
+
 // ---------------------------------------------------------------- Inflate (RFC 1951, based on "puff")
 
 namespace {

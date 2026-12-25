@@ -21,6 +21,7 @@ local voice_msg = ""
 local voice_save_wav = false
 local voice_provider = "openai"
 local voice_last_sec = -1
+local voice_has_sd = false
 
 local function zone(x, y, w, h, fn) zones[#zones + 1] = { x = x, y = y, w = w, h = h, fn = fn } end
 
@@ -273,6 +274,7 @@ local function draw_top_tabs(g, W, m)
     voice_provider = (C.prefs and C.prefs:get("ai_provider")) or "openai"
     if voice_provider ~= "openai" and voice_provider ~= "gemini" and voice_provider ~= "claude" then voice_provider = "openai" end
     voice_save_wav = (C.storage:read("voice_save_wav") == "1")
+    voice_has_sd = (C.sd and C.sd:available()) and true or false
     voice_msg = ""
     view = "voice"
   end, false)
@@ -460,24 +462,44 @@ end
 
 local function save_voice_result(st)
   local title = (st.title and st.title ~= "") and st.title or "Voice Note"
-  local parts = { title }
+  local summary_parts = { title }
   if st.summary and st.summary ~= "" then
-    parts[#parts + 1] = "\nSummary:\n" .. st.summary
+    summary_parts[#summary_parts + 1] = "\nSummary:\n" .. st.summary
   end
   if st.actions and st.actions ~= "" and st.actions:lower() ~= "- none" and st.actions:lower() ~= "none" then
-    parts[#parts + 1] = "\nAction Items:\n" .. st.actions
-  end
-  if st.transcript and st.transcript ~= "" then
-    parts[#parts + 1] = "\nTranscript:\n" .. st.transcript
+    summary_parts[#summary_parts + 1] = "\nAction Items:\n" .. st.actions
   end
   local used = st.provider and st.provider ~= "" and st.provider or voice_provider
-  parts[#parts + 1] = "\n[Voice AI: " .. used .. "]"
-  local n = { id = string.format("%08x", math.random(0, 0x7fffffff)), text = table.concat(parts, "\n") }
+  local full_parts = {}
+  for _, p in ipairs(summary_parts) do full_parts[#full_parts + 1] = p end
+  if st.transcript and st.transcript ~= "" then
+    full_parts[#full_parts + 1] = "\nTranscript:\n" .. st.transcript
+  end
+  full_parts[#full_parts + 1] = "\n[Voice AI: " .. used .. "]"
+  local full_text = table.concat(full_parts, "\n")
+
+  local n = { id = string.format("%08x", math.random(0, 0x7fffffff)), text = full_text }
   stamp_note(n)
+  local sd_ok = (C.sd and C.sd:available()) and true or false
+  if sd_ok then
+    -- Always save complete transcript to SD card first
+    save_note_to_sd(n)
+  end
+  if #full_text > 3500 then
+    -- Keep NVS copy compact so long 30-min transcripts never overflow ESP32 NVS
+    local sd_name = string.format("/notes/%s_%s.txt", n.f or "note", n.id)
+    if sd_ok then
+      summary_parts[#summary_parts + 1] = "\n[Full transcript saved on SD: " .. sd_name .. "]"
+    else
+      summary_parts[#summary_parts + 1] = "\nTranscript (truncated for device storage):\n" ..
+        tostring(st.transcript or ""):sub(1, 2200) .. "…"
+    end
+    summary_parts[#summary_parts + 1] = "\n[Voice AI: " .. used .. "]"
+    n.text = table.concat(summary_parts, "\n")
+  end
   table.insert(notes, 1, n)
   save_notes()
-  save_note_to_sd(n)
-  if voice_save_wav and C.sd and C.sd:available() and C.audio then
+  if voice_save_wav and sd_ok and C.audio then
     C.sd:mkdir("/notes")
     local wp = string.format("/notes/voice_%s.wav", n.f or n.id)
     C.audio:save(wp)
@@ -493,7 +515,7 @@ end
 local function schedule_voice_poll()
   stop_voice_poll()
   if not C or not C.audio then return end
-  voice_poll = C:after(700, function(ctx)
+  voice_poll = C:after(1000, function(ctx)
     voice_poll = nil
     local st = C.audio:status() or {}
     if st.state == "done" then
@@ -506,15 +528,20 @@ local function schedule_voice_poll()
       return
     elseif st.state == "recording" then
       local sec = (st.ms or 0) // 1000
-      if sec ~= voice_last_sec then
+      -- Throttle e-paper refreshes during long recordings (every 1s for first 3s, then every 5s)
+      if sec ~= voice_last_sec and (sec <= 3 or (sec % 5) == 0) then
         voice_last_sec = sec
         ctx:invalidate()
       end
       schedule_voice_poll()
       return
     elseif st.state == "uploading" or st.state == "summarizing" then
-      voice_msg = (st.state == "uploading") and ("Uploading audio to " .. prov_label(voice_provider) .. "…")
-                                             or ("Summarizing with " .. prov_label(voice_provider) .. "…")
+      if st.progress and st.progress ~= "" then
+        voice_msg = st.progress
+      else
+        voice_msg = (st.state == "uploading") and ("Uploading audio to " .. prov_label(voice_provider) .. "…")
+                                               or ("Summarizing with " .. prov_label(voice_provider) .. "…")
+      end
       ctx:invalidate()
       schedule_voice_poll()
       return
@@ -527,7 +554,8 @@ local function start_voice_rec()
   if not C.audio then voice_msg = "Audio not available on this build."; return end
   voice_msg = ""
   voice_last_sec = -1
-  local ok, err = C.audio:start(30)
+  voice_has_sd = (C.sd and C.sd:available()) and true or false
+  local ok, err = C.audio:start(voice_has_sd and 1800 or 120)
   if not ok then
     voice_msg = "Mic error: " .. tostring(err)
     return
@@ -563,11 +591,22 @@ local function edit_api_key(which, label, hint)
     end)
 end
 
+local function fmt_size(bytes)
+  if bytes >= 1024 * 1024 then
+    return string.format("%.1f MB", bytes / (1024 * 1024))
+  end
+  return string.format("%.1f KB", bytes / 1024)
+end
+
 local function draw_voice(g, W, H)
   local m = 12
-  local st = (C.audio and C.audio:status()) or { state = "idle", ms = 0, max_ms = 30000, level = 0, bytes = 0 }
+  local default_max = voice_has_sd and 1800000 or 120000
+  local st = (C.audio and C.audio:status()) or { state = "idle", ms = 0, max_ms = default_max, level = 0, bytes = 0, sd_mode = voice_has_sd }
   local busy = (st.state == "uploading" or st.state == "summarizing")
   local rec = (st.state == "recording")
+  if rec or (st.bytes or 0) > 44 then
+    voice_has_sd = st.sd_mode and true or false
+  end
   button(g, m, m, 110, 48, "‹ List", function()
     if C.audio and (rec or not busy) then C.audio:clear() end
     stop_voice_poll()
@@ -596,7 +635,7 @@ local function draw_voice(g, W, H)
   local card_h = math.max(150, H - y - 142)
   g:rect(m, y, W - 2 * m, card_h, { radius = 14, line_width = 2 })
   local sec = (st.ms or 0) // 1000
-  local max_sec = (st.max_ms or 30000) // 1000
+  local max_sec = (rec or (st.bytes or 0) > 44) and ((st.max_ms or default_max) // 1000) or (voice_has_sd and 1800 or 120)
   local ttxt = string.format("%02d:%02d / %02d:%02d", sec // 60, sec % 60, max_sec // 60, max_sec % 60)
   g:text(m, y + 18, W - 2 * m, 52, ttxt, { font = C.fonts:size(40, { bold = true }), align = "center", valign = "middle" })
 
@@ -610,7 +649,9 @@ local function draw_voice(g, W, H)
   end
 
   local status_line
-  if rec then status_line = "Recording… speak clearly toward the top mic."
+  if rec then
+    status_line = voice_has_sd and "Recording to microSD… timer updates every 5s."
+                               or "Recording in RAM (max 2 min)… insert microSD for 30 min."
   elseif busy then status_line = voice_msg ~= "" and voice_msg or "Processing…"
   elseif voice_msg ~= "" then status_line = voice_msg
   elseif voice_provider == "claude" and not (has_key("openai") or has_key("gemini")) then
@@ -618,9 +659,11 @@ local function draw_voice(g, W, H)
   elseif not has_key(voice_provider) then
     status_line = prov_label(voice_provider) .. " key missing. Tap AI Setup or open http://parchment-os.local/files."
   elseif (st.bytes or 0) > 44 then
-    status_line = string.format("Recorded %.1f KB. Tap Transcribe or Record again.", (st.bytes or 0) / 1024)
+    status_line = string.format("Recorded %s. Tap Transcribe or Record again.", fmt_size(st.bytes or 0))
+  elseif voice_has_sd then
+    status_line = "Ready (up to 30 min via microSD). Long clips auto-split in 2-min parts."
   else
-    status_line = "Ready. Saves Title, Summary, Action Items & Transcript to Notes."
+    status_line = "Ready (max 2 min in RAM). Insert microSD card for 30 min recordings."
   end
   g:text(m + 20, bar_y + 34, W - 2 * m - 40, card_h - 126, status_line,
     { font = C.fonts:size(19), align = "center", wrap = true })
@@ -662,7 +705,8 @@ local function draw_voice(g, W, H)
       voice_msg = ""
     end)
   else
-    button(g, m, by, bw, 56, "Record (30s)", start_voice_rec, true)
+    local rec_lbl = voice_has_sd and "Record (30m)" or "Record (2m)"
+    button(g, m, by, bw, 56, rec_lbl, start_voice_rec, true)
     button(g, m + bw + 10, by, bw, 56, "AI Setup", function() view = "ai_cfg" end)
   end
 end

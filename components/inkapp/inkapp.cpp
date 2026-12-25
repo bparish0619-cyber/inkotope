@@ -1713,6 +1713,7 @@ void InkApp::job_done_() {
 void InkApp::loop() {
   ha_loop();
   sd_job_step();
+  audio_loop_step();
   ble_ota_loop();
   if (this->job_state_.load() == 3)
     this->job_done_();

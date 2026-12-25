@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/Parchment_OS.jpg" alt="Parchment OS — E-Ink · Voice · Smart Hub" width="760">
+  <img src="assets/Parchment_OS.jpg" alt="Parchment OS Logo — E-Ink · Voice · Smart Hub" width="760">
 </p>
 
 <h3 align="center">Open E-Ink, Voice AI &amp; Smart Hub firmware for the Seeed Studio reTerminal Sticky</h3>
@@ -54,36 +54,19 @@ How Parchment OS goes beyond the original Inkotope firmware:
 | Area | Original Inkotope | Parchment OS (`v2.0+`) |
 |---|---|---|
 | **Language & Docs** | German UI / comments | **6 languages** (`English`, `Español`, `Français`, `Deutsch`, `日本語`, `中文`) selectable in Setup & Settings + 8-section Guide |
-| **Voice Notes & AI** | Text notes only | PDM mic recording (30 s) → **OpenAI**, **Gemini** (`gemini-helium`), or **Claude** transcription, title, summary & action items |
+| **Voice Notes & AI** | Text notes only | PDM mic (**up to 30 min** via microSD, 2 min RAM fallback) → chunked **OpenAI**, **Gemini** (`gemini-helium`), or **Claude** transcription, summary & action items |
 | **Wireless Updates** | USB-C / Wi-Fi only | Built-in **Web Bluetooth OTA** (`Parchment-OTA`) with 512 KB PSRAM ring buffer & CRC32 check |
 | **Wi-Fi RF Tuning** | Default driver settings | `HT20` (+3 dB SNR), `11b/g/n` fallback, `12 s` inactive timeout, `20 dBm` max TX, **Power Save / Max Power** toggle, transfer auto-boost |
-| **Battery & CPU** | Always-awake Wi-Fi / higher idle draw | **80 MHz idle CPU** w/ 240 MHz refcounted boost, default **`WIFI_PS_MIN_MODEM`**, IMU low-power/PD (`~3 µA`), **Night Mode Wi-Fi Off**, **Auto Deep Sleep**, **Sleep Now** |
+| **Battery & CPU** | Always-awake Wi-Fi / higher idle draw | **80 MHz idle CPU** w/ 240 MHz refcounted boost, default **`WIFI_PS_MIN_MODEM`**, IMU low-power/PD (`~3 µA`), **Night Mode Wi-Fi Off**, **Auto Deep Sleep**, **Sleep Now**, **BQ27220 Battery & Power screen** |
 | **Clock & Time** | Fixed locale | Runtime **TZ selector** (`PT/MT/CT/ET/AZ/AK/HI/UTC/CET`) + **12h / 24h** toggle + improved accelerometer hysteresis auto-rotation |
 | **Settings UI** | Mixed button sizing | Uniform **3-tab (`General` \| `Clock` \| `Wireless`) × 5-row** layout in portrait & landscape |
 | **Flashing UX** | Manual compile | One-click GitHub Pages USB-C Web Installer + Web Bluetooth OTA updater + Erase-vs-Keep guidance |
 
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100705983_HDR.jpg" alt="Clock home screen" width="260"><br><sub>Clock home screen</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100710245_HDR.jpg" alt="Main menu with bookshelf" width="260"><br><sub>Menu with bookshelf</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100716696_HDR.jpg" alt="Home Assistant dashboard" width="260"><br><sub>Home Assistant dashboard</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100817753.jpg" alt="Music now playing with cover" width="260"><br><sub>Music – now playing</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100824017.jpg" alt="App list" width="260"><br><sub>Lua apps</sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/IMG_20261214_100842769_HDR.jpg" alt="Settings screen" width="260"><br><sub>Settings</sub></td>
-  </tr>
-</table>
-
-<sub>*Screenshots show the original Inkotope UI layout; Parchment OS adds the new wordmark, unified 3×5 Settings tabs, Voice Notes AI, and BLE OTA updater.*</sub>
-
 ## Features
 
-- **Multi-language UI (6 languages)** – switch anytime between **English**, **Español**, **Français**, **Deutsch**, **日本語**, and **中文** on Step 1 of **Initial Setup** or in **Settings → General → Language**. Includes compact subsetted `Noto Sans CJK JP/SC` font extras (~102 KB source), locale-aware date formats, and UTF-8 character wrapping for Japanese and Chinese.
+- **Multi-language UI (6 languages)** – switch anytime between **English**, **Español**, **Français**, **Deutsch**, **日本語**, and **中文** on Step 1 of **Initial Setup** or in **Settings → General → Language**. Includes compact subsetted `Noto Sans CJK JP/SC` font extras (~108 KB source), locale-aware date formats, and UTF-8 character wrapping for Japanese and Chinese.
 - **Clock home screen** – classic, minimal, or analog face, optional Parchment OS logo, night mode, **12-hour / 24-hour** toggle, and runtime **time zone** selector (`PT`, `MT`, `CT`, `ET`, `AZ`, `AK`, `HI`, `UTC`, `CET`). Pin a note or to-do list next to the clock.
-- **Voice Notes with AI (Notes app)** – record up to 30 s from the Sticky's onboard PDM microphone (`GPIO19`/`GPIO20`, power enable `GPIO38`) and send audio to **OpenAI**, **Gemini**, or **Claude** for transcription, title, summary, and action items. Includes explicit Wi-Fi readiness checks and optional `.wav` backup to `/notes/` on SD.
+- **Voice Notes with AI (Notes app)** – record **up to 30 minutes** (16 kHz, 16-bit mono PCM WAV) streamed directly to **microSD** via a 256 KB PSRAM lock-free ring buffer (falls back to **2 min** in PSRAM without a card). Long clips automatically upload in **2-minute chunks** to **OpenAI**, **Gemini**, or **Claude** for transcription, title, summary, and action items. Includes explicit Wi-Fi readiness checks, NVS-safe transcript overflow to `/notes/`, and optional O(1) `.wav` backup rename.
 - **Tuned 2.4 GHz Wi-Fi** – forces **20 MHz (`HT20`)** bandwidth (~+3 dB effective SNR vs HT40), keeps **802.11b/g/n** enabled for long-range fallback, sets a **12 s** STA inactive timeout, caps TX at **`20 dBm`**, re-applies RF parameters on `WIFI_EVENT_STA_START`/`WIFI_EVENT_STA_CONNECTED` (logging `bw`, `tx_max`, `ch`, `rssi`, and `ps`), defaults to `power_save_mode: light` (`WIFI_PS_MIN_MODEM`) with automatic `WIFI_PS_NONE` boost during transfers/AI uploads, and exposes a **Max Power / Power Save** toggle.
 - **Bluetooth LE & Wireless OTA** – supports BLE HID keyboards (US QWERTY, key repeat, throttled 20 s reconnect) **and** the built-in **BLE OTA firmware updater** (`Parchment-OTA`) toggled from *Settings → Wireless*.
 - **Unified Settings UI** – consistent **3-tab (`General` | `Clock` | `Wireless`) × 5-row** layout with capped button heights, row-uniform font sizing, and hairline dividers in both portrait and landscape orientations.
@@ -132,7 +115,7 @@ All API keys and model overrides are stored **strictly on-device in NVS flash** 
 | **Gemini** | Single multimodal audio request to `:generateContent` (`thinkingLevel: "MINIMAL"` on `gemini-helium*`, skips thinking parts) returning title, summary, action items & transcript | `gemini-helium` | `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.5-transcribe` |
 | **Claude** | Anthropic's Messages API does **not** accept raw audio/WAV directly. Claude mode transcribes first using your saved **OpenAI** (preferred) or **Gemini** key, then summarizes via `/v1/messages`. | `claude-sonnet-5-6` | `claude-opus-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-sonnet-4-5` |
 
-Audio capture runs in PSRAM (16 kHz, 16-bit mono PCM WAV) and HTTPS uploads run on a dedicated 16 KB FreeRTOS task so the Lua heap stays light.
+Audio capture streams 16 kHz, 16-bit mono PCM WAV directly to **microSD** (`/notes/_voice_tmp.wav`, up to **30 min**) through a 256 KB PSRAM ring buffer flushed safely from the main loop (falling back to **2 min** in PSRAM without an SD card). Recordings longer than 2 minutes are streamed from SD in **2-minute chunks** (3.84 MB raw / 5.12 MB base64, well below OpenAI's 25 MB and Gemini's 20 MB limits) on a dedicated 16 KB FreeRTOS task, then summarized in a single call. Full transcripts over 3.5 KB are stored on SD to avoid overflowing ESP32 NVS.
 
 ## Home Assistant Dashboard
 
@@ -168,6 +151,7 @@ The setup access point (`Parchment-Setup`), BLE OTA service (`Parchment-OTA`, ad
 
 ## Recent Changes
 
+- **30-minute Voice Notes & README refresh (`v2.2.0`)** — upgraded Voice Notes recording from 30 s to **30 minutes** (`1800 s`) by streaming 16 kHz 16-bit mono PCM WAV to `/notes/_voice_tmp.wav` on **microSD** through a lock-free 256 KB PSRAM ring buffer (flushed SPI2-safely via `audio_loop_step()` in `InkApp::loop()`); automatic **2-minute chunked streaming transcription** (with RFC 4648 carry-over base64 encoder, 480 KB SD staging buffer, and `PsString` transcript storage) + single-call summary for **OpenAI**, **Gemini** (`gemini_summarize_` added), and **Claude**; **2 min PSRAM fallback** when no SD card is inserted; O(1) rename for `.wav` backups; throttled e-paper refreshes (every 5 s) during recording; live chunk progress (`Transcribing part X/Y…`) and NVS-safe transcript overflow to SD in `apps/notes/index.lua`; added direct Web Flasher link to GitHub repo description, removed legacy Inkotope screenshots (`docs/screenshots/`), kept the Parchment OS logo header, and set `fetch-depth: 0` in `.github/workflows/build.yml` so `manifest.json` reports the latest tag.
 - **Battery & Power telemetry screen (`v2.1.0`) & verified release binaries** — added **Page 20: Battery & Power** (*Settings → Wireless → Battery ›*) reading real hardware telemetry from the **BQ27220** fuel gauge (`0x55`: SOC `0x2C`, voltage `0x08`, signed current `0x0C` scaled `/10` for the Sticky's `100 mOhm` R46 shunt, temperature `0x06`) plus USB power detection (`GPIO9`), showing live draw (`mA` / `mW`), smoothed average draw, **estimated runtime remaining** (or time to full while charging) against the `750 mAh` cell, voltage, temp, and CPU/Wi-Fi mode — translated in all **6 languages**; exposed diagnostic Home Assistant sensors (`Battery Voltage`, `Battery Current`, `Battery Power`, `Battery Est. Runtime`); hardened `.github/workflows/build.yml` so every `v*` release verifies non-empty `parchment-os.factory.bin` and `parchment-os.ota.bin`, generates `SHA256SUMS.txt`, and sets `fail_on_unmatched_files: true`.
 - **6-language localization (`en`, `es`, `fr`, `de`, `ja`, `zh`) (`99e58d6`)** — added `components/inkapp/inkapp_i18n.h` translating the Clock, Night Mode, Quick Bar, Main Menu, Timer/Pomodoro/Alarm, Apps, Files, all 3 Settings tabs, all 8 Guide sections, and Bluetooth Devices into English, Spanish, French, German, Japanese, and Simplified Chinese; added a tactile native-name **Language Picker** as **Step 1 of 5 in Initial Setup** (`apps/dashboard/index.lua`, also translated core dashboard labels) and **Page 19** (*Settings → General → Language ›*), synced via `ui_lang` + NVS `prefs["lang"]`; added strictly disjoint subsetted `fonts/parchment_cjk_jp.otf` and `fonts/parchment_cjk_sc.otf` (updated to 516 total CJK/Kana/Fullwidth glyphs) attached via ESPHome `extras:` to the 12 UI fonts; added UTF-8 CJK-aware line wrapping in Guide and locale-aware date formatting (`YYYY年M月D日`, `D. Month YYYY`, `D Month YYYY`, `Month D, YYYY`).
 - **Rebrand to Parchment OS (`v2.0.0`)** — renamed project, YAML (`parchment-os.yaml`), mDNS hostname (`parchment-os.local`), setup AP (`Parchment-Setup`), BLE OTA name (`Parchment-OTA` while keeping `Inkotope-OTA` compatibility in `ble-ota.html` for cable-free upgrades), firmware artifacts, and web UI; generated a new high-contrast monochrome 4:1 e-ink splash/wordmark (`assets/Parchment_OS.jpg`); overhauled `README.md` with badges and upstream comparison; added `CONTRIBUTING.md` and GitHub issue templates (including SSD2677 panel reports). Full NVS compatibility preserved.

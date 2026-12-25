@@ -36,6 +36,13 @@ int l_img_zip(lua_State *L);
 void sd_release();
 Canvas *sd_load_cover(const std::string &rel);
 bool sd_write_file(const std::string &rel, const char *data, size_t n, std::string &err);
+bool sd_panel_busy();
+bool sd_file_create(const std::string &rel, const uint8_t *data, size_t n, std::string &err);
+bool sd_file_append(const std::string &rel, const uint8_t *data, size_t n, std::string &err);
+bool sd_file_patch(const std::string &rel, size_t off, const uint8_t *data, size_t n, std::string &err);
+bool sd_file_read_into(const std::string &rel, size_t off, uint8_t *dst, size_t n, size_t &got, std::string &err);
+bool sd_file_rename(const std::string &from_rel, const std::string &to_rel, std::string &err);
+bool sd_file_remove(const std::string &rel);
 bool sd_zip_read(const std::string &rel, uint32_t off, uint16_t method, uint32_t csize, uint32_t size, uint32_t crc,
                  PsString &out, std::string &err);
 InkApp *inkapp_current();

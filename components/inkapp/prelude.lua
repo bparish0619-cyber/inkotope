@@ -821,7 +821,7 @@ ctx.ha = {
 }
 
 ctx.audio = {
-  start = function(_, max_sec) return sys.audio_start(max_sec and int(max_sec) or 30) end,
+  start = function(_, max_sec) return sys.audio_start(max_sec and int(max_sec) or 1800) end,
   stop = function() return sys.audio_stop() end,
   save = function(_, path) return sys.audio_save(tostring(path)) end,
   transcribe = function(_, provider) return sys.audio_transcribe(provider and tostring(provider) or "") end,
