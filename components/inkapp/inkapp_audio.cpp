@@ -248,32 +248,64 @@ static void rec_task_(void * /*arg*/) {
   vTaskDelete(nullptr);
 }
 
-static bool write_all_(esp_http_client_handle_t c, const char *data, size_t len) {
+static bool write_all_(esp_http_client_handle_t c, const char *data, size_t len, std::string *err_out = nullptr) {
   size_t off = 0;
+  int retries = 0;
   while (off < len) {
     int n = esp_http_client_write(c, data + off, (int) std::min<size_t>(4096, len - off));
-    if (n <= 0)
-      return false;
-    off += n;
+    if (n > 0) {
+      off += (size_t) n;
+      retries = 0;
+      continue;
+    }
+    if ((n == 0 || n == -ESP_ERR_HTTP_EAGAIN) && retries < 150) {
+      retries++;
+      vTaskDelay(pdMS_TO_TICKS(25));
+      continue;
+    }
+    if (err_out != nullptr) {
+      *err_out = "write err " + std::to_string(n) + " at " + std::to_string(off / 1024) + "/" +
+                 std::to_string(len / 1024) + " KB";
+    }
+    ESP_LOGE(TAG, "HTTP write failed: n=%d off=%u/%u", n, (unsigned) off, (unsigned) len);
+    return false;
   }
   return true;
 }
 
 static bool read_resp_(esp_http_client_handle_t c, int &status, PsString &resp, std::string &err) {
   resp.clear();
-  esp_http_client_fetch_headers(c);
+  int64_t hdr = esp_http_client_fetch_headers(c);
+  if (hdr < 0) {
+    err = "Response header error (" + std::to_string((int) hdr) + ")";
+    ESP_LOGE(TAG, "fetch_headers failed: %lld", (long long) hdr);
+    return false;
+  }
   status = esp_http_client_get_status_code(c);
   char buf[1024];
-  int n;
-  while ((n = esp_http_client_read(c, buf, sizeof(buf))) > 0) {
-    resp.append(buf, n);
-    if (resp.size() > 512 * 1024) {
-      err = "Response too large";
-      return false;
+  int n = 0;
+  int retries = 0;
+  for (;;) {
+    n = esp_http_client_read(c, buf, sizeof(buf));
+    if (n > 0) {
+      resp.append(buf, n);
+      retries = 0;
+      if (resp.size() > 512 * 1024) {
+        err = "Response too large";
+        return false;
+      }
+      continue;
     }
+    if (n == -ESP_ERR_HTTP_EAGAIN && retries < 80) {
+      retries++;
+      vTaskDelay(pdMS_TO_TICKS(25));
+      continue;
+    }
+    break;
   }
   if (n < 0) {
-    err = "Network read timeout";
+    err = "Network read failed (" + std::to_string(n) + ")";
+    ESP_LOGE(TAG, "esp_http_client_read failed: %d (status=%d, got=%u)", n, status, (unsigned) resp.size());
     return false;
   }
   return true;
@@ -283,8 +315,8 @@ static esp_http_client_handle_t open_https_(const std::string &url, int timeout_
   esp_http_client_config_t cfg{};
   cfg.url = url.c_str();
   cfg.timeout_ms = timeout_ms;
-  cfg.buffer_size = 2048;
-  cfg.buffer_size_tx = 2048;
+  cfg.buffer_size = 4096;
+  cfg.buffer_size_tx = 4096;
 #ifdef INK_AUDIO_CRT
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
 #endif
@@ -316,25 +348,36 @@ static std::string json_escape_(const std::string &s) {
   return out;
 }
 
-static bool write_base64_stream_(esp_http_client_handle_t c, const uint8_t *data, size_t len) {
+static bool write_base64_stream_(esp_http_client_handle_t c, const uint8_t *data, size_t len, std::string *err_out = nullptr) {
   static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  char out[1024];
+  const size_t cap = 4096;
+  char *out = static_cast<char *>(heap_caps_malloc(cap, MALLOC_CAP_8BIT));
+  char stack_fallback[1024];
+  char *buf = out ? out : stack_fallback;
+  const size_t bcap = out ? cap : sizeof(stack_fallback);
   size_t oi = 0;
+  bool ok = true;
   for (size_t i = 0; i < len; i += 3) {
     uint32_t v = ((uint32_t) data[i]) << 16;
     if (i + 1 < len) v |= ((uint32_t) data[i + 1]) << 8;
     if (i + 2 < len) v |= ((uint32_t) data[i + 2]);
-    out[oi++] = B64[(v >> 18) & 0x3F];
-    out[oi++] = B64[(v >> 12) & 0x3F];
-    out[oi++] = (i + 1 < len) ? B64[(v >> 6) & 0x3F] : '=';
-    out[oi++] = (i + 2 < len) ? B64[v & 0x3F] : '=';
-    if (oi >= sizeof(out) - 4) {
-      if (!write_all_(c, out, oi))
-        return false;
+    buf[oi++] = B64[(v >> 18) & 0x3F];
+    buf[oi++] = B64[(v >> 12) & 0x3F];
+    buf[oi++] = (i + 1 < len) ? B64[(v >> 6) & 0x3F] : '=';
+    buf[oi++] = (i + 2 < len) ? B64[v & 0x3F] : '=';
+    if (oi >= bcap - 4) {
+      if (!write_all_(c, buf, oi, err_out)) {
+        ok = false;
+        break;
+      }
       oi = 0;
     }
   }
-  return oi == 0 || write_all_(c, out, oi);
+  if (ok && oi > 0)
+    ok = write_all_(c, buf, oi, err_out);
+  if (out)
+    free(out);
+  return ok;
 }
 
 static std::string trim_(std::string s) {
@@ -383,6 +426,11 @@ static std::string extract_api_err_(const PsString &resp, int status) {
     const char *m = doc["error"]["message"] | "";
     if (m && *m)
       return std::string(m);
+    std::string snip(resp.data(), std::min<size_t>(resp.size(), 80));
+    for (char &ch : snip) {
+      if ((unsigned char) ch < 0x20) ch = ' ';
+    }
+    return "HTTP " + std::to_string(status) + " (" + trim_(snip) + ")";
   }
   return "HTTP " + std::to_string(status);
 }
@@ -488,8 +536,15 @@ static bool openai_summarize_(const std::string &key, const std::string &model, 
   return !out_text.empty();
 }
 
-static bool gemini_audio_call_(const std::string &key, const std::string &model, const uint8_t *wav, size_t wav_len,
+static bool gemini_audio_call_(const std::string &raw_key, const std::string &raw_model, const uint8_t *wav, size_t wav_len,
                                bool transcript_only, std::string &out_text, std::string &err) {
+  std::string key = trim_(raw_key);
+  std::string model = trim_(raw_model);
+  if (model.rfind("models/", 0) == 0)
+    model = model.substr(7);
+  if (model.empty())
+    model = "gemini-helium";
+
   std::string prompt =
       transcript_only
           ? "Transcribe this audio clip verbatim. Reply with the transcript text only, no extra labels."
@@ -500,37 +555,75 @@ static bool gemini_audio_call_(const std::string &key, const std::string &model,
             "- <item or None>\n"
             "TRANSCRIPT:\n"
             "<verbatim transcript>";
-  std::string prefix = "{\"contents\":[{\"parts\":[{\"text\":\"" + json_escape_(prompt) +
-                       "\"},{\"inline_data\":{\"mime_type\":\"audio/wav\",\"data\":\"";
-  std::string suffix = "\"}}]}]}";
+
+  // Gemini Helium defaults to HIGH thinking (slow & risk of timeout on audio memos).
+  // Use MINIMAL on gemini-helium* and LOW on gemini-4-* (MINIMAL is rejected on other Gemini 4 models).
+  std::string gen_cfg;
+  if (model.rfind("gemini-helium", 0) == 0)
+    gen_cfg = ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"MINIMAL\"}}";
+  else if (model.rfind("gemini-4-", 0) == 0)
+    gen_cfg = ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"LOW\"}}";
+
+  std::string prefix = "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"" + json_escape_(prompt) +
+                       "\"},{\"inlineData\":{\"mimeType\":\"audio/wav\",\"data\":\"";
+  std::string suffix = "\"}}]}]" + gen_cfg + "}";
   size_t b64_len = ((wav_len + 2) / 3) * 4;
   size_t total = prefix.size() + b64_len + suffix.size();
   std::string url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-  esp_http_client_handle_t c = open_https_(url, 60000);
-  if (c == nullptr) {
-    err = "HTTP init failed";
-    return false;
-  }
-  esp_http_client_set_method(c, HTTP_METHOD_POST);
-  esp_http_client_set_header(c, "x-goog-api-key", key.c_str());
-  esp_http_client_set_header(c, "Content-Type", "application/json");
-  if (esp_http_client_open(c, (int) total) != ESP_OK) {
-    err = "Gemini connect failed";
-    esp_http_client_cleanup(c);
-    return false;
-  }
-  bool ok = write_all_(c, prefix.data(), prefix.size()) && write_base64_stream_(c, wav, wav_len) &&
-            write_all_(c, suffix.data(), suffix.size());
+
   int status = 0;
   PsString resp;
-  if (ok)
-    ok = read_resp_(c, status, resp, err);
-  else
-    err = "Gemini upload failed";
-  esp_http_client_close(c);
-  esp_http_client_cleanup(c);
-  if (!ok)
-    return false;
+  bool ok = false;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    err.clear();
+    resp.clear();
+    status = 0;
+    esp_http_client_handle_t c = open_https_(url, 90000);
+    if (c == nullptr) {
+      err = "Gemini HTTP init failed";
+      return false;
+    }
+    esp_http_client_set_method(c, HTTP_METHOD_POST);
+    esp_http_client_set_header(c, "x-goog-api-key", key.c_str());
+    esp_http_client_set_header(c, "Content-Type", "application/json");
+    esp_err_t oe = esp_http_client_open(c, (int) total);
+    if (oe != ESP_OK) {
+      err = std::string("Gemini connect: ") + esp_err_to_name(oe);
+      ESP_LOGE(TAG, "Gemini open failed (%s, len=%u)", esp_err_to_name(oe), (unsigned) total);
+      esp_http_client_cleanup(c);
+      if (attempt == 0) {
+        vTaskDelay(pdMS_TO_TICKS(1200));
+        continue;
+      }
+      return false;
+    }
+    std::string werr;
+    ok = write_all_(c, prefix.data(), prefix.size(), &werr) &&
+         write_base64_stream_(c, wav, wav_len, &werr) &&
+         write_all_(c, suffix.data(), suffix.size(), &werr);
+    if (ok) {
+      ok = read_resp_(c, status, resp, err);
+    } else {
+      err = werr.empty() ? "Gemini upload failed" : ("Gemini " + werr);
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (!ok) {
+      if (attempt == 0) {
+        vTaskDelay(pdMS_TO_TICKS(1200));
+        continue;
+      }
+      return false;
+    }
+    // Retry once on transient overload / rate-limit errors (common on Gemini free tier)
+    if ((status == 503 || status == 429) && attempt == 0) {
+      ESP_LOGW(TAG, "Gemini HTTP %d, retrying once...", status);
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      continue;
+    }
+    break;
+  }
+
   if (status < 200 || status >= 300) {
     err = "Gemini: " + extract_api_err_(resp, status);
     return false;
@@ -548,7 +641,15 @@ static bool gemini_audio_call_(const std::string &key, const std::string &model,
   }
   out_text = trim_(out_text);
   if (out_text.empty()) {
-    err = "Gemini returned empty text";
+    const char *block = doc["promptFeedback"]["blockReason"] | "";
+    const char *finish = doc["candidates"][0]["finishReason"] | "";
+    if (block && *block)
+      err = std::string("Gemini blocked: ") + block;
+    else if (finish && *finish && strcmp(finish, "STOP") != 0)
+      err = std::string("Gemini empty (finishReason: ") + finish + ")";
+    else
+      err = "Gemini returned empty text (" + model + ")";
+    ESP_LOGW(TAG, "%s", err.c_str());
     return false;
   }
   return true;
@@ -869,7 +970,7 @@ static int l_audio_transcribe(lua_State *L) {
   g_err.clear();
   unlock_res_();
   g_state.store(2);
-  if (xTaskCreatePinnedToCore(ai_task_, "ink_ai", 12288, nullptr, 2, &g_ai_task, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(ai_task_, "ink_ai", 16384, nullptr, 2, &g_ai_task, 0) != pdPASS) {
     g_ai_task = nullptr;
     g_state.store(5);
     lua_pushnil(L);

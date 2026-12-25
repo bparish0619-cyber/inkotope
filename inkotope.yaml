@@ -213,11 +213,6 @@ inkapp:
       version: "1.0.0"
       description: "File browser, EPUB/TXT reader, image viewer & SD apps"
       file: apps/sdcard/index.lua
-    - id: "10000"
-      name: "10,000"
-      version: "1.0.0"
-      description: "Classic dice game vs CPU or up to 5 players"
-      file: apps/10000/index.lua
     - id: notes
       name: "Notes"
       version: "1.0.0"
@@ -461,7 +456,7 @@ font:
       "\U000F003B", "\U000F004D", "\U000F00EC", "\U000F012C", "\U000F0141", "\U000F0206",
       "\U000F0297", "\U000F02DC", "\U000F033E", "\U000F039A", "\U000F0450", "\U000F0467",
       "\U000F0475", "\U000F0478", "\U000F0479", "\U000F0493", "\U000F051B", "\U000F057E",
-      "\U000F0581", "\U000F05A9", "\U000F05AA", "\U000F075A", "\U000F076E", "\U000F0870", "\U000F02E9", "\U000F0594", "\U000F04AE", "\U000F040E", "\U000F04AD", "\U000F075E", "\U000F075D", "\U000F0B74", "\U000F0335", "\U000F0A7A", "\U000F058C", "\U000F0241", "\U000F05AE", "\U000F0595", "\U000F0A70", "\U000F04B9", "\U000F095F", "\U000F09A0", "\U000F050F", "\U000F00AC", "\U000F00E7", "\U000F00F0", "\U000F0336", "\U000F00AF", "\U000F00B1", "\U000F00B2"]
+      "\U000F0581", "\U000F05A9", "\U000F05AA", "\U000F075A", "\U000F0870", "\U000F02E9", "\U000F0594", "\U000F04AE", "\U000F040E", "\U000F04AD", "\U000F075E", "\U000F075D", "\U000F0B74", "\U000F0335", "\U000F0A7A", "\U000F058C", "\U000F0241", "\U000F05AE", "\U000F0595", "\U000F0A70", "\U000F04B9", "\U000F095F", "\U000F09A0", "\U000F050F", "\U000F00AC", "\U000F00E7", "\U000F00F0", "\U000F0336", "\U000F00AF", "\U000F00B1", "\U000F00B2"]
   - {file: *mdi_font, id: i_medium, size: 36, glyphs: *mdi_glyphs}
   - {file: *mdi_font, id: i_large, size: 64, glyphs: *mdi_glyphs}
 
@@ -889,7 +884,7 @@ touchscreen:
             if (abs(dx) > 55 && abs(dx) > abs(dy)) {
               const int dir = dx < 0 ? 1 : -1;
               if (id(page) == 17) {
-                id(guide_page) = (id(guide_page) + dir + 5) % 5;
+                id(guide_page) = (id(guide_page) + dir + 8) % 8;
                 id(beep).execute();
                 id(draw_screen).execute();
               } else {
@@ -1611,7 +1606,7 @@ script:
             id(settings_tab) = st;
             redraw = true;
           } else if (kind == "guidepage") {
-            id(guide_page) = (id(guide_page) + atoi(t[1].c_str())) % 5;
+            id(guide_page) = ((id(guide_page) + atoi(t[1].c_str())) % 8 + 8) % 8;
             redraw = true;
           } else if (kind == "ghost") {
             if (t[1] == "now") {
@@ -2885,7 +2880,7 @@ display:
           }
           break;
         }
-        // ======================= Page 14: Apps (all 7 on page 1 + paging when >7 apps exist) =======================
+        // ======================= Page 14: Apps (all 6 built-in on page 1 + paging when >7 apps exist) =======================
         case 14: {
           const auto &as = id(apps).apps();
           const int total_apps = (int) as.size();
@@ -2907,7 +2902,7 @@ display:
           for (int idx = start_idx; idx < end_idx; idx++) {
             const auto &a = as[idx];
             card(m, y, BW - 2 * m, zh, false);
-            const char *ic = a.id == "10000" ? "\U000F076E" : a.id == "calculator" ? "\U000F00EC" : a.id == "wifi" ? "\U000F05A9" : a.id == "notes" ? "\U000F039A" : (a.id == "sdcard" ? "\U000F0479" : "\U000F0297");
+            const char *ic = a.id == "calculator" ? "\U000F00EC" : a.id == "wifi" ? "\U000F05A9" : a.id == "notes" ? "\U000F039A" : (a.id == "sdcard" ? "\U000F0479" : "\U000F0297");
             it.print(m + 10, y + zh / 2, id(i_small), S, TextAlign::CENTER_LEFT, ic);
             it.print(m + 40, y + zh / 2, id(f_text_b), S, TextAlign::CENTER_LEFT, a.name.c_str());
             const int desc_x = m + (portrait ? 150 : 185);
@@ -3145,7 +3140,7 @@ display:
         }
         // ======================= Page 17: OS Guide =======================
         case 17: {
-          const int p = id(guide_page) % 5;
+          const int p = id(guide_page) % 8;
           const int card_h = y_end - top - 54;
           card(m, top, BW - 2 * m, card_h, false);
 
@@ -3200,39 +3195,65 @@ display:
           }
           it.print(BW - m - 16, lby + mini_h + 2, id(a_11), S, TextAlign::TOP_RIGHT, "atomlabor.de");
 
-          const int lh = 26;
-          const int pg = 10;
+          const int lh = 23;
+          const int pg = 6;
           if (p == 0) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "1. Gestures & Navigation", 34) + 10;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "1. Gestures & Controls", 32) + 8;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe bottom -> up: Back to Menu", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe top -> down: Open Quick Bar", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe top -> down: Quick Bar (Wi-Fi, BT, Sleep)", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Swipe left / right: Cycle pages", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• OK button: Touch lock (in apps: long = Back)", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Up / Down buttons: Cycle pages (or scroll in apps)", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• OK button: Touch lock (in apps: tap=OK, hold=Back)", lh);
           } else if (p == 1) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "2. Writedeck, To-Do & BT", 34) + 10;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Notes in Menu opens Writedeck & To-Do", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Tap items to check off [X]", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Toggle Bluetooth & select devices in Settings", lh);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "2. Settings: General", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Mode: Standalone (solo) or Home Assistant.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Orientation: Auto On/Off, Flip 180°, or Calibrate.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Logo: Show or hide Inkotope logo on Clock.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Ghosting Guard: Auto full clean every 12 draws, Partial only, or Clean Now.", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Help & Setup: Files QR, this Guide, or Setup wizard.", lh);
           } else if (p == 2) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "3. Files, HA & E-Ink", 34) + 10;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Browser upload: http://inkotope.local/files", lh) + pg;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Switch Standalone <-> Home Assistant anytime", lh) + pg;
-            draw_wrap(text_x, ty, text_w_max, id(f_label), "INKOTOPE OS · atomlabor.de", 22);
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "3. Settings: Clock & Night", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Clock Design: Classic, Minimal, or Analog face.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Time Format: Switch 12-Hour or 24-Hour anytime.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Time Zone: PT, MT, CT, ET, AZ, AK, HI, UTC, CET.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Night Mode: Dims display during chosen hours (22-06, 23-06, or 00-07).", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Night Display & Wi-Fi: Logo/Clock/Sleep; Wi-Fi Off cuts overnight radio drain.", lh);
           } else if (p == 3) {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "4. Dashboard (dashboard.json) & AI", 34) + 8;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 1. Grab /dashboard.json via browser (inkotope.local/files) as template.", lh) + 6;
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 2. Ask an AI (e.g. Gemini/Claude): 'Adapt this dashboard.json for my rooms, sensors & widgets.'", lh) + 6;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "4. Settings: Wireless & Battery", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi: Power Save (default, sleeps between beacons, auto-boosts on transfers) vs Max Power.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Bluetooth: Off by default. Turn on only to pair a BLE keyboard (Devices ›).", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA: Starts 'Inkotope-OTA' for wireless updates via ble-ota.html.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Auto Sleep: Sleeps after 5m idle, wakes every 15m (or on OK/Up/Down).", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Sleep Now: Immediate deep sleep until a button press.", lh);
+          } else if (p == 4) {
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "5. Notes, Voice & Bluetooth", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Notes opens Writedeck & To-Do; tap items to check [X].", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Voice Notes records up to 30s to OpenAI, Gemini, or Claude.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Set API keys & models in browser at /files (stored in NVS only).", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_text), "• Tip: Pair a BLE keyboard in Wireless -> Devices ›.", lh);
+          } else if (p == 5) {
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "6. Files, HA & Updates", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Files & AI setup: http://inkotope.local/files", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Wi-Fi OTA update: http://inkotope.local/ (.ota.bin)", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• BLE OTA update: Wireless -> Start BLE OTA + ble-ota.html", lh) + pg;
+            draw_wrap(text_x, ty, text_w_max, id(f_label), "INKOTOPE OS · atomlabor.de", 22);
+          } else if (p == 6) {
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "7. Dashboard (dashboard.json) & AI", 32) + 8;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 1. Grab /dashboard.json via browser (inkotope.local/files) as template.", lh) + pg;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 2. Ask an AI (e.g. Gemini/Claude): 'Adapt this dashboard.json for my rooms, sensors & widgets.'", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• 3. Upload the updated JSON back to SD card - instant update, no coding needed!", lh);
           } else {
-            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "5. Open Source Licenses", 34) + 10;
+            ty = draw_wrap(text_x, ty, text_w_max, id(f_heading), "8. Open Source Licenses", 32) + 8;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Licenses: MIT License & Apache-2.0", lh) + pg;
             ty = draw_wrap(text_x, ty, text_w_max, id(f_text), "• Built on: ESPHome, Lua & OSS libs", lh) + pg;
             draw_wrap(text_x, ty, text_w_max, id(f_text), "• Project & info: https://atomlabor.de", lh);
           }
           const int by_t = y_end - 44;
-          it.print(m, by_t + 12, id(f_label), S, ("Section " + to_string(p + 1) + "/5").c_str());
-          button_text(BW - m - 130, by_t, 130, 44, "Next ›", false);
-          zone(BW - m - 130, by_t, 130, 44, "guidepage:1");
+          it.print(m, by_t + 12, id(f_label), S, ("Section " + to_string(p + 1) + "/8").c_str());
+          button_text(BW - m - 230, by_t, 108, 44, "‹ Prev", false);
+          zone(BW - m - 230, by_t, 108, 44, "guidepage:-1");
+          button_text(BW - m - 112, by_t, 112, 44, "Next ›", false);
+          zone(BW - m - 112, by_t, 112, 44, "guidepage:1");
           break;
         }
         // ======================= Page 18: Bluetooth Devices (Scan & Connect) =======================
