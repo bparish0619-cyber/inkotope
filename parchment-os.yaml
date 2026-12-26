@@ -89,7 +89,14 @@ esphome:
             ESP_LOGI("sleep", "Wake cause=%d ext1=0x%llx rst=%d", (int) wc, (unsigned long long) ext1, (int) esp_reset_reason());
             if (wc != ESP_SLEEP_WAKEUP_UNDEFINED) {
               id(skip_splash) = true;
-              id(timer_wake) = (wc == ESP_SLEEP_WAKEUP_TIMER);
+              // On USB power a timer wake is an ordinary start
+              id(timer_wake) = (wc == ESP_SLEEP_WAKEUP_TIMER) && gpio_get_level(GPIO_NUM_9) == 0;
+            }
+            if (id(timer_wake)) {
+              // Clock refresh only: keep the radio off (note_activity / timer_wake_step turn it on).
+              // Done at run time, not with enable_on_boot, so safe mode always has Wi-Fi for recovery.
+              esphome::wifi::global_wifi_component->set_enable_on_boot(false);
+              id(wifi_skipped_wake) = true;
             }
         - pcf8563.read_time:
         - lambda: |-
@@ -169,7 +176,7 @@ esphome:
                 id(i2c_sensor).write(0x6A, ctrl6_c, 2) != esphome::i2c::ERROR_OK) {
               ESP_LOGW("imu", "Failed to configure accelerometer registers");
             }
-            id(imu_set_mode).execute(id(auto_rotate).state ? 1 : 0);
+            id(imu_set_mode).execute(id(auto_rotate).state && !id(timer_wake) ? 1 : 0);
             id(remote_url).publish_state(id(apps).pref_get("ha_url"));
             id(remote_token).publish_state(id(apps).pref_get("ha_token").empty() ? "missing" : "saved");
             id(orient_filtered) = false;
@@ -190,14 +197,16 @@ esphome:
               id(apps).pref_set("pwr_def_v2", "1");
               ESP_LOGI("pwr", "Applied v2.4.0 default migration: Wi-Fi Power Save=ON, Auto Sleep=ON");
             }
+            if (id(skip_splash)) {
+              // Draw the way the device was turned when it went to sleep
+              using namespace esphome::display;
+              const DisplayRotation r[] = {DISPLAY_ROTATION_0_DEGREES, DISPLAY_ROTATION_90_DEGREES,
+                                           DISPLAY_ROTATION_180_DEGREES, DISPLAY_ROTATION_270_DEGREES};
+              id(rotation) = esphome::inkapp::g_sleep_state.rotation & 3;
+              id(epaper_display).set_rotation(r[id(rotation)]);
+            }
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
-            if (id(timer_wake) && !id(ha_mode) && id(time_source) == 1 &&
-                ::time(nullptr) >= 1704067200 && id(apps).wifi_on()) {
-              id(apps).wifi_set_enabled(false);
-              id(wifi_skipped_wake) = true;
-              ESP_LOGI("sleep", "Timer wake in standalone mode with valid RTC: skipping Wi-Fi");
-            }
         # Boot splash screen with Parchment OS logo (skipped on deep-sleep wake)
         - if:
             condition: {lambda: 'return !id(skip_splash);'}
@@ -206,14 +215,18 @@ esphome:
               - delay: 2200ms
         - lambda: |-
             id(boot_splash) = false;
+            id(wake_ready_ms) = millis();
+            id(last_action_ms) = millis();
             if (!id(setup_done)) {
               id(apps).set_launch_arg("setup");
               id(page) = 30;
               id(apps).start("dashboard");
+            } else if (id(timer_wake)) {
+              id(page) = 0;   // the 1 s interval checks the alarm, then runs timer_wake_step
+            } else if (id(skip_splash)) {
+              id(resume_session).execute();    // woken by a button
             } else {
               id(page) = 0;
-              // On timer wake, keep a short 25s reachable window until user taps/presses a button
-              id(last_action_ms) = millis();
               id(draw_screen).execute();
             }
 
@@ -339,6 +352,8 @@ logger:
 
 ota:
   - platform: web_server
+    on_progress:
+      - lambda: 'id(last_action_ms) = millis();'  # no auto sleep during an update
 
 web_server:
   port: 80
@@ -417,6 +432,14 @@ globals:
   - {id: skip_splash, type: bool, initial_value: "false"}
   - {id: timer_wake, type: bool, initial_value: "false"}
   - {id: wifi_skipped_wake, type: bool, initial_value: "false"}
+  - {id: wake_ready_ms, type: uint32_t, initial_value: "0"}      # boot finished: start of the button guard time
+  - {id: btn_armed, type: bool, initial_value: "false"}          # current button press may trigger its function
+  - {id: touch_ignore, type: bool, initial_value: "false"}       # current touch only woke the device
+  - {id: sleep_abort, type: bool, initial_value: "false"}        # button pressed while going to sleep
+  - {id: local_sod, type: int, initial_value: "-1"}              # local second of day, -1 = clock not set
+  - {id: alarm_in, type: int, initial_value: "-1"}               # seconds until the alarm, -1 = none
+  - {id: night_now, type: bool, initial_value: "false"}
+  - {id: low_bat, type: bool, initial_value: "false"}
   - {id: settings_tab, type: int, initial_value: "0"}
   - {id: last_action_ms, type: uint32_t, initial_value: "0"}
   - {id: cover_current, type: std::string}
@@ -897,10 +920,11 @@ binary_sensor:
     pin: {number: GPIO5, mode: INPUT_PULLUP, inverted: true}
     id: button_up
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); } if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
+    on_press: {then: [lambda: 'id(button_pressed).execute(); if (id(btn_armed) && id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
     on_release:
       then:
         - lambda: |-
+            if (!id(btn_armed)) return;
             if (id(quick_bar_open)) { id(quick_bar_open) = false; id(draw_screen).execute(); return; }
             if (id(page) == 30) { id(apps).key("up", "up"); return; }
             id(cycle_pages).execute(-1);
@@ -908,10 +932,11 @@ binary_sensor:
     pin: {number: GPIO6, mode: INPUT_PULLUP, inverted: true}
     id: button_down
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); } if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
+    on_press: {then: [lambda: 'id(button_pressed).execute(); if (id(btn_armed) && id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
     on_release:
       then:
         - lambda: |-
+            if (!id(btn_armed)) return;
             if (id(quick_bar_open)) { id(quick_bar_open) = false; id(draw_screen).execute(); return; }
             if (id(page) == 30) { id(apps).key("down", "up"); return; }
             id(cycle_pages).execute(1);
@@ -922,9 +947,8 @@ binary_sensor:
     on_press:
       then:
         - lambda: |-
-            id(last_action_ms) = millis();
-            id(timer_wake) = false;
-            if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); }
+            id(button_pressed).execute();
+            if (!id(btn_armed)) return;
             id(ok_start) = millis();
             id(ok_acked) = false;
             if (id(timer_done) || id(alarm_active)) {
@@ -932,6 +956,7 @@ binary_sensor:
               id(alarm_active) = false;
               id(ok_acked) = true;
               id(timer_alarm).stop();
+              id(alarm_ring).stop();
               id(buzzer).turn_off().perform();
               id(draw_screen).execute();
               return;
@@ -941,7 +966,7 @@ binary_sensor:
     on_release:
       then:
         - lambda: |-
-            if (id(page) != 30 || id(ok_acked)) return;
+            if (!id(btn_armed) || id(page) != 30 || id(ok_acked)) return;
             if (id(touch_locked)) { id(touch_lock_switch).turn_off(); return; }
             if (id(quick_bar_open)) { id(quick_bar_open) = false; id(draw_screen).execute(); return; }
             if (millis() - id(ok_start) >= 700) { id(beep).execute(); id(apps).back(); }
@@ -962,9 +987,14 @@ touchscreen:
             id(t_x0) = id(t_x1) = touch.x;
             id(t_y0) = id(t_y1) = touch.y;
             id(t_start) = millis();
-            id(last_action_ms) = millis();
-            id(timer_wake) = false;
-            if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); }
+            id(touch_ignore) = id(deep_sleeping) || id(timer_wake);
+            if (id(deep_sleeping)) return;
+            const bool was_asleep = id(timer_wake);
+            id(note_activity).execute();
+            if (was_asleep) {
+              if (!id(boot_splash)) id(resume_session).execute();
+              return;
+            }
             id(touch_rotation) = id(rotation);
             if (id(page) == 30 && !id(touch_locked) && !id(quick_bar_open) && !id(boot_splash)) {
               int x = touch.x, y = touch.y;
@@ -981,7 +1011,7 @@ touchscreen:
     on_release:
       then:
         - lambda: |-
-            if (id(touch_locked) || id(boot_splash)) return;
+            if (id(touch_ignore) || id(touch_locked) || id(boot_splash)) return;
             if (id(page) == 21) { id(page) = 0; if (id(auto_rotate).state) id(imu_set_mode).execute(1); id(draw_screen).execute(); return; }
             const int rot = id(touch_rotation);
             auto transform = [rot](int X, int Y, int &x, int &y) {
@@ -1473,27 +1503,152 @@ script:
             - delay: 50ms
             - light.turn_off: buzzer
 
-  - id: enter_deep_sleep
-    mode: single
-    parameters: {wake_sec: int}
+  # Any deliberate use of the device: restart the idle timer and turn a clock-refresh wake into a normal one
+  - id: note_activity
+    mode: restart
     then:
       - lambda: |-
+          id(last_action_ms) = millis();
+          id(timer_wake) = false;
+          if (id(wifi_skipped_wake)) {
+            id(wifi_skipped_wake) = false;
+            id(apps).wifi_set_enabled(true);
+          }
+
+  # Runs first on every button press. A press that wakes the device only wakes it (btn_armed = false).
+  - id: button_pressed
+    mode: restart
+    then:
+      - lambda: |-
+          const bool waking = id(skip_splash) && (id(boot_splash) || millis() - id(wake_ready_ms) < 1500UL);
+          const bool was_asleep = id(timer_wake);
+          id(btn_armed) = !waking && !was_asleep && !id(deep_sleeping);
+          id(note_activity).execute();
+          if (id(deep_sleeping)) id(sleep_abort) = true;
+          else if (was_asleep && !id(boot_splash)) id(resume_session).execute();
+
+  # Back in use after sleep: unlock touch and reopen the app that was open, else show the clock
+  - id: resume_session
+    mode: restart
+    then:
+      - lambda: |-
+          auto &st = esphome::inkapp::g_sleep_state;
+          id(deep_sleeping) = false;
+          id(last_action_ms) = millis();
+          id(touch_locked) = false;
+          id(touch_lock_switch).publish_state(false);
+          id(page) = 0;
+          st.manual = false;
+          const std::string app = st.resume_app;
+          st.resume_app[0] = 0;
+          if (!app.empty() && id(apps).is_builtin(app)) {
+            id(apps).set_launch_arg("");
+            id(page) = 30;
+            if (id(apps).start(app)) return;
+            id(apps).stop();
+            id(page) = 0;
+          }
+          id(draw_screen).execute();
+
+  # Facts the sleep logic depends on: local time, next alarm, Night Mode hours, nearly empty battery
+  - id: update_sleep_facts
+    mode: restart
+    then:
+      - lambda: |-
+          auto t = id(ntp_time).now();
+          if (!t.is_valid()) t = id(rtc_time).now();
+          id(local_sod) = t.is_valid() ? t.hour * 3600 + t.minute * 60 + t.second : -1;
+          id(alarm_in) = (id(alarm_on) && t.is_valid())
+            ? esphome::inkapp::secs_until(id(local_sod), id(alarm_hh) * 3600 + id(alarm_mm) * 60) : -1;
+          id(night_now) = id(night_enabled) && t.is_valid() &&
+                          esphome::inkapp::in_night(t.hour, id(night_from), id(night_to));
+          // Require a low voltage too: an uncalibrated gauge can report 0 %
+          id(low_bat) = id(bat_ok) && !id(bat_ext_pwr) && id(bat_soc) <= 5.0f && id(bat_mv) < 3500.0f;
+
+  # Timer wake: refresh the clock once and sleep again. Stays awake only for an alarm that is about
+  # to ring, or up to 25 s once a day to set the clock over Wi-Fi. Repeated by the 1 s interval.
+  - id: timer_wake_step
+    mode: restart
+    then:
+      - lambda: |-
+          if (!id(timer_wake) || id(boot_splash) || id(deep_sleeping) || id(alarm_active)) return;
+          if (gpio_get_level(GPIO_NUM_9) == 1) {   // charger connected
+            id(note_activity).execute();
+            id(resume_session).execute();
+            return;
+          }
+          id(update_sleep_facts).execute();
+          if (id(alarm_in) >= 0 && id(alarm_in) <= esphome::inkapp::ALARM_HOLD_S) return;
+          static uint32_t sync_start = 0;
+          static bool sync_sent = false;
+          auto &st = esphome::inkapp::g_sleep_state;
+          const int64_t now = (int64_t) ::time(nullptr);
+          if (sync_start == 0 && !id(night_now) && !id(low_bat) && esphome::inkapp::sync_due(now, st.last_sync)) {
+            st.last_sync = now;   // one attempt a day, even if it fails
+            sync_start = millis() | 1;
+            id(wifi_skipped_wake) = false;
+            id(apps).wifi_set_enabled(true);
+          }
+          if (sync_start != 0 && id(time_source) != 2 && millis() - sync_start < 25000UL) {
+            if (!sync_sent && !id(apps).local_ip().empty()) {
+              sync_sent = true;
+              id(ntp_time).setup();   // ask now instead of waiting for the SNTP retry timer
+            }
+            return;
+          }
+          id(enter_deep_sleep).execute(false);
+
+  # manual = "Sleep Now". There is always a wake timer, so a button is never the only way back.
+  - id: enter_deep_sleep
+    mode: single
+    parameters: {manual: bool}
+    then:
+      - lambda: |-
+          auto &st = esphome::inkapp::g_sleep_state;
+          id(update_sleep_facts).execute();
+          st.manual = manual || (id(timer_wake) && st.manual);
+          if (!id(timer_wake))
+            snprintf(st.resume_app, sizeof(st.resume_app), "%s", id(page) == 30 ? id(apps).current_id().c_str() : "");
           if (id(page) == 30) id(apps).stop();
           if (id(apps).ble_ota_active()) id(apps).ble_ota_stop();
           id(quick_bar_open) = false;
-          if (id(page) != 21) id(page) = 0;
+          id(page) = id(night_now) ? 21 : 0;
           id(buzzer).turn_off().perform();
           id(mic_power_enable).turn_off();
+          id(sleep_abort) = false;
           id(deep_sleeping) = true;
           id(draw_screen).execute();
       - delay: 300ms
+      # The display driver runs in the main loop, so wait without blocking it
+      - wait_until:
+          condition: {lambda: 'return !id(draw_screen).is_running() && !id(epaper_display).is_updating();'}
+          timeout: 12s
+      - delay: 100ms
+      - if:
+          condition: {lambda: 'return id(sleep_abort);'}
+          then:
+            - script.execute: resume_session
+          else:
+            - script.execute: power_down
+
+  - id: power_down
+    mode: single
+    then:
       - lambda: |-
-          uint32_t t0 = millis();
-          while (id(epaper_display).is_updating() && (millis() - t0) < 4000UL) {
-            delay(50);
-          }
-          delay(100);
+          using namespace esphome::inkapp;
+          auto &st = g_sleep_state;
+          id(update_sleep_facts).execute();
+          int base = SLEEP_DAY_S;
+          if (id(low_bat)) base = SLEEP_LOW_BAT_S;
+          else if (st.manual) base = SLEEP_MANUAL_S;
+          else if (id(night_now)) base = std::min(SLEEP_NIGHT_S, secs_until(id(local_sod), id(night_to) * 3600) + 60);
+          const int wake_sec = plan_sleep(base, id(alarm_in));
+          st.rotation = id(rotation);
+          ESP_LOGI("sleep", "Awake for %u s, battery %.0f%% %.0f mV", (unsigned) (millis() / 1000), id(bat_soc), id(bat_mv));
           id(imu_set_mode).execute(0);
+          // Saves settings, marks this start as good (otherwise ten short wakes in a row end in safe mode
+          // and a fresh OTA update is rolled back) and puts the display controller to sleep.
+          App.run_safe_shutdown_hooks();
           id(touch_power_enable).turn_off();
           // Drive touch rail (GPIO42), TP_RST (GPIO41) and TP_INT (GPIO21) LOW and hold them
           // so the unpowered GT911 cannot stay latched on or back-power through signal lines.
@@ -1558,9 +1713,7 @@ script:
           esp_sleep_enable_ext0_wakeup(GPIO_NUM_4, 0);
           #endif
           #endif
-          if (wake_sec > 0) {
-            esp_sleep_enable_timer_wakeup((uint64_t) wake_sec * 1000000ULL);
-          }
+          esp_sleep_enable_timer_wakeup((uint64_t) wake_sec * 1000000ULL);
           ESP_LOGI("sleep", "Entering deep sleep (wake_sec=%d ext1_mask=0x%llx)", wake_sec, (unsigned long long) ext1_mask);
           #ifdef USE_WIFI
           esp_wifi_stop();
@@ -1994,7 +2147,7 @@ script:
             redraw = true;
           } else if (kind == "deepsleep") {
             if (t[1] == "now") {
-              id(enter_deep_sleep).execute(0);
+              id(enter_deep_sleep).execute(true);
               return;
             }
             if (t[1] == "1") id(deep_sleep_enabled) = true;
@@ -2046,7 +2199,7 @@ script:
               if (id(rotation) & 1) id(flip_portrait).toggle();
               else id(flip_landscape).toggle();
             } else if (c == "sleep") {
-              id(enter_deep_sleep).execute(0);
+              id(enter_deep_sleep).execute(true);
               return;
             } else if (c == "mode") {
               id(ha_mode) = !id(ha_mode);
@@ -2060,7 +2213,7 @@ script:
             redraw = true;
           } else if (kind == "alarm") {
             id(alarm_on) = !id(alarm_on);
-            if (!id(alarm_on)) { id(alarm_active) = false; id(timer_alarm).stop(); id(buzzer).turn_off().perform(); }
+            if (!id(alarm_on)) { id(alarm_active) = false; id(timer_alarm).stop(); id(alarm_ring).stop(); id(buzzer).turn_off().perform(); }
             redraw = true;
           } else if (kind == "ahour") {
             id(alarm_hh) = (id(alarm_hh) + atoi(t[1].c_str()) + 24) % 24;
@@ -2128,11 +2281,36 @@ script:
       - lambda: 'id(timer_done) = false;'
       - script.execute: draw_screen
 
+  # Wake-up alarm: beeps for about 2 minutes, then gives up so the device can sleep again
+  - id: alarm_ring
+    mode: restart
+    then:
+      - repeat:
+          count: 72
+          then:
+            - if:
+                condition: {lambda: 'return !id(alarm_active);'}
+                then: [script.stop: alarm_ring]
+            - light.turn_on: {id: buzzer, brightness: 60%}
+            - delay: 150ms
+            - light.turn_off: buzzer
+            - delay: 1500ms
+      - lambda: |-
+          id(alarm_active) = false;
+          if (id(page) == 11) id(page) = 0;
+      - script.execute: draw_screen
+
   - id: pomo_next
     mode: queued
     parameters: {auto_advance: bool}
     then:
       - lambda: |-
+          if (auto_advance && id(pomo_phase) == 2) {
+            // Full cycle finished: stop here, a running Pomodoro keeps the device awake
+            id(pomo_end) = 0; id(pomo_phase) = 0; id(pomo_round) = 1; id(pomo_remaining) = 1500;
+            id(last_action_ms) = millis();
+            return;
+          }
           const bool was_running = id(pomo_end) != 0 || auto_advance;
           if (id(pomo_phase) == 0) id(pomo_phase) = id(pomo_round) >= 4 ? 2 : 1;
           else { id(pomo_round) = id(pomo_phase) == 2 ? 1 : id(pomo_round) + 1; id(pomo_phase) = 0; }
@@ -2144,7 +2322,7 @@ interval:
   - interval: 30s
     then:
       - lambda: |-
-          if (id(boot_splash) || id(apps).ble_ota_active() || id(alarm_active)) return;
+          if (id(boot_splash) || id(apps).ble_ota_active() || id(alarm_active) || id(deep_sleeping) || id(timer_wake)) return;
           auto t = id(ntp_time).now();
           if (!t.is_valid()) t = id(rtc_time).now();
           if (id(night_enabled) && t.is_valid()) {
@@ -2173,17 +2351,15 @@ interval:
               return;
             }
           }
-          if (id(deep_sleep_enabled) && id(setup_done) &&
-              id(timer_end) == 0 && id(pomo_end) == 0 &&
-              !id(apps).audio_busy() && !id(apps).ble_ota_active() &&
-              gpio_get_level(GPIO_NUM_9) == 0) {
-            const bool clock_or_night = (id(page) == 0 || id(page) == 21) && !id(quick_bar_open);
-            const uint32_t idle_limit = id(wifi_skipped_wake) ? 10000UL
-                                      : (id(timer_wake) ? 15000UL
-                                      : (clock_or_night ? 180000UL : 300000UL));
-            if (millis() - id(last_action_ms) >= idle_limit) {
-              id(enter_deep_sleep).execute(id(page) == 21 ? 3600 : 1800);
-            }
+          id(update_sleep_facts).execute();
+          const bool alarm_soon = id(alarm_in) >= 0 && id(alarm_in) <= esphome::inkapp::ALARM_HOLD_S;
+          if (id(deep_sleep_enabled) && id(setup_done) && !alarm_soon &&
+              id(timer_end) == 0 && id(pomo_end) == 0 && !id(timer_done) &&
+              !id(apps).busy() && gpio_get_level(GPIO_NUM_9) == 0) {
+            const bool on_clock = (id(page) == 0 || id(page) == 21) && !id(quick_bar_open);
+            const bool reading = id(page) == 30 && id(apps).current_id() == "sdcard";
+            const uint32_t idle_limit = on_clock ? 60000UL : (reading ? 300000UL : 120000UL);
+            if (millis() - id(last_action_ms) >= idle_limit) id(enter_deep_sleep).execute(false);
           }
   - interval: 150ms
     then:
@@ -2206,6 +2382,7 @@ interval:
           }
           xSemaphoreGive(mx);
           if (q.empty()) return;
+          id(note_activity).execute();
           std::vector<std::string> toks;
           size_t a = 0;
           while (a < q.size()) {
@@ -2246,6 +2423,7 @@ interval:
   - interval: 1s
     then:
       - lambda: |-
+          if (id(deep_sleeping)) return;
           if (id(web_time_pending)) {
             id(web_time_pending) = false;
             id(rtc_time).write_time();
@@ -2259,26 +2437,25 @@ interval:
               if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21 || p == 25) id(draw_screen).execute();
             }
           }
-          if ((id(wifi_skipped_wake) || id(timer_wake)) && id(deep_sleep_enabled) && id(setup_done) &&
-              !id(boot_splash) && id(timer_end) == 0 && id(pomo_end) == 0 && !id(alarm_active) &&
-              !id(apps).audio_busy() && !id(apps).ble_ota_active() &&
-              gpio_get_level(GPIO_NUM_9) == 0) {
-            const uint32_t wake_limit = id(wifi_skipped_wake) ? 10000UL : 15000UL;
-            if (millis() - id(last_action_ms) >= wake_limit) {
-              id(enter_deep_sleep).execute(id(page) == 21 ? 3600 : 1800);
-            }
-          }
-          if (id(alarm_on) && !id(alarm_active) && !id(boot_splash)) {
-            auto wt_now = id(ntp_time).now();
-            if (!wt_now.is_valid()) wt_now = id(rtc_time).now();
-            if (wt_now.is_valid() && wt_now.hour == id(alarm_hh) && wt_now.minute == id(alarm_mm) && wt_now.second == 0) {
+          if (!id(boot_splash)) {
+            // Alarm check before timer_wake_step, so an alarm missed while asleep still rings
+            id(update_sleep_facts).execute();
+            auto &st = esphome::inkapp::g_sleep_state;
+            const int64_t now = id(local_sod) >= 0 ? (int64_t) ::time(nullptr) : 0;
+            if (id(alarm_on) && !id(alarm_active) && now > 0 &&
+                esphome::inkapp::alarm_due(st.clock_seen, now, id(local_sod), id(alarm_hh) * 3600 + id(alarm_mm) * 60)) {
               id(alarm_active) = true;
+              id(timer_wake) = false;
+              id(last_action_ms) = millis();
               if (id(page) == 30) id(apps).stop();
               id(quick_bar_open) = false;
               id(page) = 11;
               id(timer_mode) = 2;
               id(draw_screen).execute();
+              id(alarm_ring).execute();
             }
+            st.clock_seen = now;
+            id(timer_wake_step).execute();
           }
           if (id(pomo_end) != 0) {
             int32_t pr = (int32_t) (id(pomo_end) - millis());
@@ -2305,7 +2482,7 @@ interval:
               id(night_saved_wifi) = false;
               if (!id(apps).wifi_on()) id(apps).wifi_toggle();
             }
-            if (id(auto_rotate).state && id(imu_mode) == 0 && !id(apps).motion_wanted_) {
+            if (id(auto_rotate).state && id(imu_mode) == 0 && !id(apps).motion_wanted_ && !id(timer_wake)) {
               id(imu_set_mode).execute(1);
             }
           }
@@ -2394,7 +2571,8 @@ interval:
   - interval: 1000ms
     then:
       - lambda: |-
-          if (id(boot_splash) || id(page) == 21 || id(apps).ble_ota_active() || !id(auto_rotate).state) return;
+          if (id(boot_splash) || id(timer_wake) || id(deep_sleeping) || id(page) == 21 ||
+              id(apps).ble_ota_active() || !id(auto_rotate).state) return;
           if (id(page) == 30 && id(apps).motion_wanted_) return;
           uint8_t reg = 0x28, d[6];
           if (id(i2c_sensor).write_readv(0x6A, &reg, 1, d, 6) != esphome::i2c::ERROR_OK) return;
@@ -2525,6 +2703,7 @@ time:
         - lambda: |-
             id(apply_timezone).execute();
             id(time_source) = 2;
+            esphome::inkapp::g_sleep_state.last_sync = (int64_t) ::time(nullptr);
             if (id(page) == 25) {
               auto cur_t = id(ntp_time).now();
               if (cur_t.is_valid()) {
@@ -2537,7 +2716,7 @@ time:
               const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
               id(set_t_status) = std::string(esphome::inkapp::i18n::tr(L, esphome::inkapp::i18n::TM_SRC_NTP)) + " OK";
             }
-            if (!id(boot_splash)) {
+            if (!id(boot_splash) && !id(timer_wake) && !id(deep_sleeping)) {
               const int p = id(page);
               if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21 || p == 25) id(draw_screen).execute();
             }
@@ -2545,7 +2724,7 @@ time:
       - seconds: 0
         then:
           - if:
-              condition: {lambda: 'return id(page) == 0 && !id(boot_splash);'}
+              condition: {lambda: 'return id(page) == 0 && !id(boot_splash) && !id(timer_wake) && !id(deep_sleeping);'}
               then: [script.execute: draw_screen]
 
 display:
@@ -2640,6 +2819,20 @@ display:
       const int sn = id(page);
       const int L = (id(ui_lang) >= 0 && id(ui_lang) < esphome::inkapp::i18n::LANG_COUNT) ? id(ui_lang) : 0;
       auto TR = [&](esphome::inkapp::i18n::Key k) -> const char * { return esphome::inkapp::i18n::tr(L, k); };
+      // Footer text while asleep: how old the time shown is and how to wake the device
+      std::string sleep_note;
+      if (id(deep_sleeping)) {
+        sleep_note = TR(id(low_bat) ? esphome::inkapp::i18n::SLEEP_LOW_BAT
+                                    : (now.is_valid() ? esphome::inkapp::i18n::SLEEP_AS_OF : esphome::inkapp::i18n::NIGHT_SLEEPING));
+        const size_t at = sleep_note.find("%s");
+        if (at != std::string::npos) sleep_note.replace(at, 2, fmt_time(now.hour, now.minute, true));
+      }
+      auto sleep_footer = [&](int y) {
+        auto *f = pick_font(sleep_note, {id(f_medium), id(f_text_b), id(f_label)}, BW - 2 * m - 24);
+        it.print(BW / 2, y + 22, f, W, TextAlign::CENTER, sleep_note.c_str());
+        const std::string b = std::string(TR(esphome::inkapp::i18n::CLK_BATTERY)) + " " + bat_s;
+        it.print(BW / 2, y + 50, id(f_small), W, TextAlign::CENTER, b.c_str());
+      };
       // Quick Bar overlay (drawn at end)
       auto draw_quick_bar = [&]() {
         const bool app = sn == 30;
@@ -2749,7 +2942,7 @@ display:
           it.print(BW / 2, BH / 2 - 10, id(f_heading), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::NIGHT_GOOD));
         }
         char nf[160];
-        if (id(deep_sleeping)) snprintf(nf, sizeof(nf), "%s", TR(esphome::inkapp::i18n::NIGHT_SLEEPING));
+        if (id(deep_sleeping)) snprintf(nf, sizeof(nf), "%s", sleep_note.c_str());
         else snprintf(nf, sizeof(nf), "%s %s - %s%s · %s", TR(esphome::inkapp::i18n::NIGHT_MODE_LBL), fmt_hour(id(night_from)).c_str(), fmt_hour(id(night_to)).c_str(), id(night_wifi_off) ? TR(esphome::inkapp::i18n::NIGHT_WIFI_OFF_TAG) : "", TR(esphome::inkapp::i18n::NIGHT_TAP_WAKE));
         rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
         it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, nf);
@@ -2767,11 +2960,8 @@ display:
         if (id(touch_locked)) {
           it.print(BW - 12, 10, id(i_small), S, TextAlign::TOP_RIGHT, "\U000F033E");
         }
-        if (id(deep_sleeping)) {
-          rrect(m, BH - 56, BW - 2 * m, 42, 12, S);
-          it.print(BW / 2, BH - 35, id(f_label), W, TextAlign::CENTER, TR(esphome::inkapp::i18n::NIGHT_SLEEPING));
-        }
         if (!now.is_valid()) {
+          if (id(deep_sleeping)) { rrect(m, BH - 84, BW - 2 * m, 70, 14, S); sleep_footer(BH - 84); }
           it.print(BW / 2, BH / 2 - 28, id(f_medium), S, TextAlign::CENTER, TR(esphome::inkapp::i18n::CLK_SYNCING));
           const int sbw = std::min(280, BW - 2 * m - 24), sbh = 52;
           const int sbx = (BW - sbw) / 2, sby = BH / 2 + 12;
@@ -2863,7 +3053,9 @@ display:
           if (timer_running) info = std::string(TR(esphome::inkapp::i18n::CLK_TIMER)) + ": " + to_string((timer_sec + 59) / 60) + " min";
           else if (pomo_running) info = std::string(pomo_name) + ": " + to_string((pomo_sec + 59) / 60) + " min";
           std::string right = std::string(TR(esphome::inkapp::i18n::CLK_BATTERY)) + " " + bat_s + " · " + TR(esphome::inkapp::i18n::CLK_TAP_MENU);
-          if (portrait) {
+          if (id(deep_sleeping)) {
+            sleep_footer(fy0);
+          } else if (portrait) {
             it.print(BW / 2, fy0 + 22, id(f_medium), W, TextAlign::CENTER, info.c_str());
             it.print(BW / 2, fy0 + 50, id(f_small), W, TextAlign::CENTER, right.c_str());
           } else {
@@ -3050,7 +3242,9 @@ display:
         if (timer_running) info = std::string(TR(esphome::inkapp::i18n::CLK_TIMER)) + ": " + to_string((timer_sec + 59) / 60) + " min";
         else if (pomo_running) info = std::string(pomo_name) + ": " + to_string((pomo_sec + 59) / 60) + " min";
         std::string right = std::string(TR(esphome::inkapp::i18n::CLK_BATTERY)) + " " + bat_s + " · " + TR(esphome::inkapp::i18n::CLK_TAP_MENU);
-        if (portrait) {
+        if (id(deep_sleeping)) {
+          sleep_footer(fy);
+        } else if (portrait) {
           it.print(BW / 2, fy + 22, id(f_medium), W, TextAlign::CENTER, info.c_str());
           it.print(BW / 2, fy + 50, id(f_small), W, TextAlign::CENTER, right.c_str());
         } else {

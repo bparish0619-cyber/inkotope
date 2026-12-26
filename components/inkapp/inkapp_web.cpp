@@ -6,6 +6,7 @@
 #include "inkapp_wifi.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -508,6 +509,14 @@ async function addCal(){
 load();
 </script></body></html>)HTML";
 
+// Set from the web server task, read by the main loop
+static std::atomic<uint32_t> g_web_used{0};  // NOLINT
+static void web_used_() { g_web_used.store(millis() | 1); }
+bool web_active() {
+  const uint32_t t = g_web_used.load();
+  return t != 0 && millis() - t < 60000UL;
+}
+
 class FileHandler : public AsyncWebHandler {
  public:
   bool canHandle(AsyncWebServerRequest *request) const override {
@@ -518,6 +527,7 @@ class FileHandler : public AsyncWebHandler {
   }
 
   void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override {
+    web_used_();
     if (index == 0) {
       this->upload_.clear();
       this->too_large_ = false;
@@ -893,6 +903,7 @@ class FileHandler : public AsyncWebHandler {
   }
 
   void handleRequest(AsyncWebServerRequest *request) override {
+    web_used_();
     char buf[AsyncWebServerRequest::URL_BUF_SIZE];
     std::string u = request->url_to(buf).str();
     if (u == "/files" || u == "/files/") {

@@ -1486,6 +1486,8 @@ bool sd_job_submit(SdJob *j) {
   return true;
 }
 
+bool sd_job_active() { return g_job != nullptr || g_hold; }
+
 static std::string json_str_(const std::string &s) {
   std::string o = "\"";
   for (unsigned char c : s) {

@@ -273,6 +273,9 @@ enum Key {
   TM_SRC_MANUAL,
   TM_SYNCING_NTP,
   TM_NO_WIFI,
+  // Sleep screen
+  SLEEP_AS_OF,
+  SLEEP_LOW_BAT,
   KEY_COUNT
 };
 
@@ -533,6 +536,9 @@ inline const char *tr(int lang, Key k) {
       /* TM_SRC_MANUAL */    {"Manual", "Manual", "Manuel", "Manuell", "手動", "手动"},
       /* TM_SYNCING_NTP */   {"Syncing NTP...", "Sincronizando...", "Synchro NTP...", "NTP-Abruf...", "同期中...", "同步中..."},
       /* TM_NO_WIFI */       {"No Wi-Fi · Set manually", "Sin Wi-Fi · Ajuste manual", "Sans Wi-Fi · Réglage manuel", "Kein WLAN · Manuell", "Wi-Fiなし・手動設定", "无Wi-Fi·请手动设置"},
+      // Sleep screen (SLEEP_AS_OF: %s = time shown)
+      /* SLEEP_AS_OF */      {"As of %s · Press OK / Up / Down to wake", "A las %s · Pulsa OK / Arriba / Abajo", "À %s · Appuyez sur OK / Haut / Bas", "Stand %s · OK / Hoch / Runter zum Wecken", "%s 更新・OK / 上 / 下で復帰", "%s 更新 · 按 OK / 上 / 下唤醒"},
+      /* SLEEP_LOW_BAT */    {"Battery low · Please charge", "Batería baja · Cárgame", "Batterie faible · À charger", "Akku schwach · Bitte laden", "充電してください", "请充电"},
   };
   int l = (lang >= 0 && lang < LANG_COUNT) ? lang : 0;
   return T[k][l];
