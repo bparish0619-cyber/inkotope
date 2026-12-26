@@ -88,9 +88,13 @@ Configure keys at `http://parchment-os.local/files` (**Voice Notes AI Settings**
 
 The Sticky runs on a **750 mAh** LiPo. **Wi-Fi Power Save** and **Auto Deep Sleep** both default **ON**:
 
-- **80 MHz idle CPU** with automatic boost to `240 MHz` during Lua apps, AI uploads, and BLE OTA.
+- **80 MHz idle CPU**, boosted to `240 MHz` only while a Lua app, AI upload, or BLE OTA is actually working.
 - **Wi-Fi Modem Sleep (`WIFI_PS_MIN_MODEM`)** with automatic `WIFI_PS_NONE` boost during transfers.
-- **Auto Deep Sleep** after 3 min idle on battery (skipped while USB-C power is connected); wakes every 15 min daytime / 30 min in Night Mode.
+- **Auto Deep Sleep** on battery after about 1 min idle on the clock, 2 min on other pages, and 5 min in the SD card reader. It is skipped on USB-C power, while a timer, Pomodoro, recording, transfer, or update is running, and right before an alarm.
+- **Waking up:** press **OK / Up / Down**. The first press only wakes the Sticky, unlocks touch, and reopens the app you were using. Touch cannot wake it because the touch panel is powered off.
+- **Clock refresh while asleep:** every 30 min by day and 60 min in Night Mode, with Wi-Fi off except for one time sync a day. The footer shows how old the displayed time is.
+- **Backup wake timer:** always set, including after **Sleep Now** (8 h) and at 5 % battery or less (12 h).
+- **Alarms** wake the Sticky and beep for up to 2 min.
 - **Low-power IMU** (`~3 µA` power-down when disabled/sleeping), **Night Mode Wi-Fi Off**, **Sleep Now**, and **Bluetooth off by default**.
 
 ## Hardware

@@ -41,6 +41,7 @@ struct SeenNetwork {
 
 static std::vector<Network> g_networks;        // custom networks (excluding the portal network)
 static std::string g_portal_ssid, g_portal_pw;
+static bool g_portal_known = false;            // read from the Wi-Fi component yet?
 static std::vector<SeenNetwork> g_seen;        // last scan result
 static bool g_scanning = false;                // custom scan in progress
 static bool g_power_save = true;               // default true = WIFI_PS_MIN_MODEM (lower idle draw; transfers auto-boost to NONE)
@@ -198,19 +199,30 @@ static void scan_done_(void *, esp_event_base_t, int32_t, void *) {
 }
 #endif
 
+#ifdef INK_WIFI
+// The setup portal network, available once the Wi-Fi component has started
+static void portal_load_() {
+  auto *w = wifi::global_wifi_component;
+  if (g_portal_known || w == nullptr)
+    return;
+  g_portal_known = true;
+  auto ap = w->get_sta();
+  g_portal_ssid = std::string(ap.get_ssid().c_str(), ap.get_ssid().size());
+  g_portal_pw = std::string(ap.get_password().c_str(), ap.get_password().size());
+}
+#endif
+
 void wifi_boot() {
 #ifdef INK_WIFI
   g_lock = xSemaphoreCreateMutex();
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, scan_done_, nullptr);
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START, sta_rf_event_, nullptr);
   esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, sta_rf_event_, nullptr);
-  auto *w = wifi::global_wifi_component;
-  if (w != nullptr) {
-    auto ap = w->get_sta();
-    g_portal_ssid = std::string(ap.get_ssid().c_str(), ap.get_ssid().size());
-    g_portal_pw = std::string(ap.get_password().c_str(), ap.get_password().size());
-  }
   nvs_load_();
+  // Wi-Fi stays off on timer wakes: the component has no networks yet, wifi_set_enabled() catches up
+  if (!wifi_enabled())
+    return;
+  portal_load_();
   apply_rf_();
   if (!g_networks.empty())
     apply_(false);
@@ -274,6 +286,15 @@ bool wifi_enabled() {
 #endif
 }
 
+bool wifi_setup_in_use() {
+#ifdef INK_WIFI
+  wifi_sta_list_t l{};
+  return wifi_enabled() && esp_wifi_ap_get_sta_list(&l) == ESP_OK && l.num > 0;
+#else
+  return false;
+#endif
+}
+
 void wifi_set_enabled(bool on) {
 #ifdef INK_WIFI
   auto *w = wifi::global_wifi_component;
@@ -281,6 +302,7 @@ void wifi_set_enabled(bool on) {
     return;
   if (on) {
     w->enable();     // reloads only the setup portal network...
+    portal_load_();
     apply_(false);   // ...so re-add the custom networks
     apply_rf_();
 #ifdef USE_API

@@ -13,6 +13,7 @@
 
 #include "inkapp_lua.h"
 #include "inkapp_i18n.h"
+#include "inkapp_sleep.h"
 
 #ifdef USE_ESP32
 #include <esp_heap_caps.h>
@@ -191,6 +192,9 @@ class InkApp : public Component {
   bool wifi_power_save() const;
   void wifi_set_power_save(bool on);
   bool audio_busy() const;
+  // Work that deep sleep must not interrupt: audio, network or SD jobs, web file manager or setup access point in use
+  bool busy() const;
+  bool is_builtin(const std::string &id) const;
   // BLE OTA GATT server (Settings -> Wireless)
   bool ble_ota_start();
   void ble_ota_stop();

@@ -15,6 +15,7 @@
 #include <ctime>
 
 #ifdef USE_ESP32
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_http_client.h>
@@ -1256,14 +1257,14 @@ void inkapp_cpu_boost(bool on) {
       g_cpu_prev = getCpuFrequencyMhz();
       if (g_cpu_prev < 240) {
         setCpuFrequencyMhz(240);
-        ESP_LOGI(TAG, "CPU clock boosted to 240 MHz");
+        ESP_LOGD(TAG, "CPU clock boosted to 240 MHz");
       }
     }
   } else if (g_cpu_boost_refs > 0) {
     if (--g_cpu_boost_refs == 0 && g_cpu_prev != 0) {
       if (getCpuFrequencyMhz() != g_cpu_prev) {
         setCpuFrequencyMhz(g_cpu_prev);
-        ESP_LOGI(TAG, "CPU clock back to %u MHz", (unsigned) g_cpu_prev);
+        ESP_LOGD(TAG, "CPU clock back to %u MHz", (unsigned) g_cpu_prev);
       }
       g_cpu_prev = 0;
     }
@@ -1274,8 +1275,19 @@ void inkapp_cpu_boost(bool on) {
   (void) on;
 #endif
 }
+#ifdef USE_ESP32
+RTC_DATA_ATTR SleepState g_sleep_state{};  // NOLINT
+#else
+SleepState g_sleep_state{};  // NOLINT
+#endif
+
+// Apps run at 240 MHz only while they work: every call into Lua boosts the clock, and loop()
+// drops it again once the app has been quiet for APP_BOOST_HOLD_MS.
+static const uint32_t APP_BOOST_HOLD_MS = 300;
+static uint32_t g_app_boost_at = 0;  // NOLINT
 static bool g_app_boosted = false;  // NOLINT
 static inline void cpu_boost_(bool on) {
+  g_app_boost_at = millis();
   if (on == g_app_boosted)
     return;
   g_app_boosted = on;
@@ -1359,6 +1371,7 @@ bool InkApp::dispatch_(const char *what, int nargs, uint32_t budget, bool *handl
   lua_State *L = this->L_;
   if (L == nullptr)
     return false;
+  cpu_boost_(true);
   int base = lua_gettop(L) - nargs;
   lua_pushcfunction(L, l_traceback);
   lua_insert(L, base + 1);
@@ -1390,6 +1403,7 @@ bool InkApp::dispatch_(const char *what, int nargs, uint32_t budget, bool *handl
   lua_settop(L, base);
   sd_release();  // release card after every app call (shared bus with the display)
   this->next_deadline_ = nd;
+  g_app_boost_at = millis();  // hold time starts when the work ends
   if (handled != nullptr)
     *handled = h;
   if (d)
@@ -1715,6 +1729,8 @@ void InkApp::loop() {
   sd_job_step();
   audio_loop_step();
   ble_ota_loop();
+  if (g_app_boosted && millis() - g_app_boost_at > APP_BOOST_HOLD_MS)
+    cpu_boost_(false);
   if (this->job_state_.load() == 3)
     this->job_done_();
   if (this->job_state_.load() == 0) {
@@ -1835,6 +1851,16 @@ int InkApp::wifi_rssi() const { return ::esphome::inkapp::wifi_rssi(); }
 bool InkApp::wifi_power_save() const { return ::esphome::inkapp::wifi_power_save(); }
 void InkApp::wifi_set_power_save(bool on) { ::esphome::inkapp::wifi_set_power_save(on); }
 bool InkApp::audio_busy() const { return ::esphome::inkapp::audio_busy(); }
+bool InkApp::busy() const {
+  return this->audio_busy() || this->job_state_.load() != 0 || sd_job_active() || web_active() ||
+         wifi_setup_in_use();
+}
+bool InkApp::is_builtin(const std::string &id) const {
+  auto has = [&id](const std::vector<AppInfo> &list) {
+    return std::any_of(list.begin(), list.end(), [&id](const AppInfo &a) { return a.id == id; });
+  };
+  return has(this->builtins_) && !has(this->apps_);  // a catalogue copy would load over the network
+}
 bool InkApp::ble_ota_start() { return ::esphome::inkapp::ble_ota_start(); }
 void InkApp::ble_ota_stop() { ::esphome::inkapp::ble_ota_stop(); }
 bool InkApp::ble_ota_active() const { return ::esphome::inkapp::ble_ota_active(); }

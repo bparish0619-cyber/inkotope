@@ -62,6 +62,7 @@ struct SdJob {
   void *fp{nullptr};
 };
 bool sd_job_submit(SdJob *j);  // false = another job is already running
+bool sd_job_active();
 void sd_job_step();            // called from InkApp::loop
 const std::string &sd_web_last();  // last action ("x.epub uploaded")
 
