@@ -64,8 +64,15 @@ static void apply_rf_(bool pre_connect = true) {
   }
   // 12 s inactive timeout avoids dropping weak links after a few missed beacons
   esp_wifi_set_inactive_time(WIFI_IF_STA, 12);
-  // 80 = 20.0 dBm max regulatory TX power (units of 0.25 dBm)
-  esp_wifi_set_max_tx_power(80);
+  // Adaptive max TX power (units of 0.25 dBm): 60 (15.0 dBm) when connected with Power Save ON
+  // and RSSI >= -67 dBm; keep 80 (20.0 dBm) for connecting, weak links, or Power Save OFF.
+  int8_t max_tx = 80;
+  if (!pre_connect && g_power_save) {
+    wifi_ap_record_t ap{};
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK && ap.rssi >= -67)
+      max_tx = 60;
+  }
+  esp_wifi_set_max_tx_power(max_tx);
 }
 
 static void sta_rf_event_(void *, esp_event_base_t, int32_t event_id, void *) {

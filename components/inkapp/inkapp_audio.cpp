@@ -1392,6 +1392,11 @@ void audio_stop_if_active() {
 #endif
 }
 
+bool audio_busy() {
+  const int s = g_state.load(std::memory_order_relaxed);
+  return s >= 1 && s <= 3;
+}
+
 // ------------------------------------------------------------------ Lua API
 
 // sys.audio_start(max_sec) -> true | nil, err

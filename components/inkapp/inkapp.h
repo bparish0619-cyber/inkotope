@@ -186,9 +186,11 @@ class InkApp : public Component {
   // Wi-Fi on/off and RF mode (quick bar / Settings / diagnostics)
   bool wifi_on() const;
   void wifi_toggle();
+  void wifi_set_enabled(bool on);
   int wifi_rssi() const;
   bool wifi_power_save() const;
   void wifi_set_power_save(bool on);
+  bool audio_busy() const;
   // BLE OTA GATT server (Settings -> Wireless)
   bool ble_ota_start();
   void ble_ota_stop();

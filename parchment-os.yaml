@@ -48,7 +48,13 @@ esphome:
             gpio_hold_dis(GPIO_NUM_42);
             gpio_hold_dis(GPIO_NUM_41);
             gpio_hold_dis(GPIO_NUM_21);
+            gpio_hold_dis(GPIO_NUM_47);
+            gpio_hold_dis(GPIO_NUM_38);
             gpio_deep_sleep_hold_dis();
+            // Internal pulldown on GPIO9 (USB detect) so floating noise cannot block deep sleep.
+            gpio_set_direction(GPIO_NUM_9, GPIO_MODE_INPUT);
+            gpio_pullup_dis(GPIO_NUM_9);
+            gpio_pulldown_en(GPIO_NUM_9);
             // Return GT911 RST/INT to floating inputs before touch_power_enable (1100)
             // so GT911 setup() can run its normal reset and I2C address strap.
             gpio_reset_pin(GPIO_NUM_21);
@@ -76,6 +82,8 @@ esphome:
         - output.turn_on: sd_cs_high
         - lambda: |-
             gpio_set_direction(GPIO_NUM_9, GPIO_MODE_INPUT);
+            gpio_pullup_dis(GPIO_NUM_9);
+            gpio_pulldown_en(GPIO_NUM_9);
             auto wc = esp_sleep_get_wakeup_cause();
             uint64_t ext1 = esp_sleep_get_ext1_wakeup_status();
             ESP_LOGI("sleep", "Wake cause=%d ext1=0x%llx rst=%d", (int) wc, (unsigned long long) ext1, (int) esp_reset_reason());
@@ -184,6 +192,12 @@ esphome:
             }
             if (!id(auto_rotate).state && id(flip_landscape).state && id(rotation) == 0)
               id(set_orientation).execute(2);
+            if (id(timer_wake) && !id(ha_mode) && id(time_source) == 1 &&
+                ::time(nullptr) >= 1704067200 && id(apps).wifi_on()) {
+              id(apps).wifi_set_enabled(false);
+              id(wifi_skipped_wake) = true;
+              ESP_LOGI("sleep", "Timer wake in standalone mode with valid RTC: skipping Wi-Fi");
+            }
         # Boot splash screen with Parchment OS logo (skipped on deep-sleep wake)
         - if:
             condition: {lambda: 'return !id(skip_splash);'}
@@ -402,6 +416,7 @@ globals:
   - {id: deep_sleeping, type: bool, initial_value: "false"}
   - {id: skip_splash, type: bool, initial_value: "false"}
   - {id: timer_wake, type: bool, initial_value: "false"}
+  - {id: wifi_skipped_wake, type: bool, initial_value: "false"}
   - {id: settings_tab, type: int, initial_value: "0"}
   - {id: last_action_ms, type: uint32_t, initial_value: "0"}
   - {id: cover_current, type: std::string}
@@ -882,7 +897,7 @@ binary_sensor:
     pin: {number: GPIO5, mode: INPUT_PULLUP, inverted: true}
     id: button_up
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); } if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("up", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -893,7 +908,7 @@ binary_sensor:
     pin: {number: GPIO6, mode: INPUT_PULLUP, inverted: true}
     id: button_down
     filters: [delayed_on: 20ms]
-    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
+    on_press: {then: [lambda: 'id(last_action_ms) = millis(); id(timer_wake) = false; if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); } if (id(page) == 30 && !id(quick_bar_open)) id(apps).key("down", "down");']}
     on_release:
       then:
         - lambda: |-
@@ -909,6 +924,7 @@ binary_sensor:
         - lambda: |-
             id(last_action_ms) = millis();
             id(timer_wake) = false;
+            if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); }
             id(ok_start) = millis();
             id(ok_acked) = false;
             if (id(timer_done) || id(alarm_active)) {
@@ -948,6 +964,7 @@ touchscreen:
             id(t_start) = millis();
             id(last_action_ms) = millis();
             id(timer_wake) = false;
+            if (id(wifi_skipped_wake)) { id(wifi_skipped_wake) = false; id(apps).wifi_set_enabled(true); }
             id(touch_rotation) = id(rotation);
             if (id(page) == 30 && !id(touch_locked) && !id(quick_bar_open) && !id(boot_splash)) {
               int x = touch.x, y = touch.y;
@@ -1464,6 +1481,7 @@ script:
           if (id(page) == 30) id(apps).stop();
           if (id(apps).ble_ota_active()) id(apps).ble_ota_stop();
           id(quick_bar_open) = false;
+          if (id(page) != 21) id(page) = 0;
           id(buzzer).turn_off().perform();
           id(mic_power_enable).turn_off();
           id(deep_sleeping) = true;
@@ -1474,6 +1492,7 @@ script:
           while (id(epaper_display).is_updating() && (millis() - t0) < 4000UL) {
             delay(50);
           }
+          delay(100);
           id(imu_set_mode).execute(0);
           id(touch_power_enable).turn_off();
           // Drive touch rail (GPIO42), TP_RST (GPIO41) and TP_INT (GPIO21) LOW and hold them
@@ -1488,7 +1507,14 @@ script:
             gpio_set_direction(p, GPIO_MODE_OUTPUT);
             gpio_hold_en(p);
           }
-          // Display SPI is idle now: cut SD rail and keep CS low to avoid back-powering during sleep
+          // Display SPI is idle now: cut EPD rail (GPIO47), mic rail (GPIO38), and SD rail (GPIO10/GPIO8).
+          gpio_hold_dis(GPIO_NUM_47);
+          gpio_hold_dis(GPIO_NUM_38);
+          for (gpio_num_t p : {GPIO_NUM_47, GPIO_NUM_38}) {
+            gpio_set_level(p, 0);
+            gpio_set_direction(p, GPIO_MODE_OUTPUT);
+            gpio_hold_en(p);
+          }
           id(sd_cs_high).turn_off();
           id(bsp_sd_enable).turn_off();
           gpio_set_level(GPIO_NUM_8, 0);
@@ -2147,10 +2173,14 @@ interval:
               return;
             }
           }
-          if (id(deep_sleep_enabled) && id(setup_done) && (id(page) == 0 || id(page) == 21) &&
-              id(timer_end) == 0 && id(pomo_end) == 0 && !id(quick_bar_open) &&
+          if (id(deep_sleep_enabled) && id(setup_done) &&
+              id(timer_end) == 0 && id(pomo_end) == 0 &&
+              !id(apps).audio_busy() && !id(apps).ble_ota_active() &&
               gpio_get_level(GPIO_NUM_9) == 0) {
-            const uint32_t idle_limit = id(timer_wake) ? 25000UL : 180000UL;
+            const bool clock_or_night = (id(page) == 0 || id(page) == 21) && !id(quick_bar_open);
+            const uint32_t idle_limit = id(wifi_skipped_wake) ? 10000UL
+                                      : (id(timer_wake) ? 15000UL
+                                      : (clock_or_night ? 180000UL : 300000UL));
             if (millis() - id(last_action_ms) >= idle_limit) {
               id(enter_deep_sleep).execute(id(page) == 21 ? 3600 : 1800);
             }
@@ -2229,6 +2259,15 @@ interval:
               if (p == 0 || p == 1 || p == 11 || p == 16 || p == 21 || p == 25) id(draw_screen).execute();
             }
           }
+          if ((id(wifi_skipped_wake) || id(timer_wake)) && id(deep_sleep_enabled) && id(setup_done) &&
+              !id(boot_splash) && id(timer_end) == 0 && id(pomo_end) == 0 && !id(alarm_active) &&
+              !id(apps).audio_busy() && !id(apps).ble_ota_active() &&
+              gpio_get_level(GPIO_NUM_9) == 0) {
+            const uint32_t wake_limit = id(wifi_skipped_wake) ? 10000UL : 15000UL;
+            if (millis() - id(last_action_ms) >= wake_limit) {
+              id(enter_deep_sleep).execute(id(page) == 21 ? 3600 : 1800);
+            }
+          }
           if (id(alarm_on) && !id(alarm_active) && !id(boot_splash)) {
             auto wt_now = id(ntp_time).now();
             if (!wt_now.is_valid()) wt_now = id(rtc_time).now();
@@ -2292,10 +2331,16 @@ interval:
               if (!id(boot_splash) && id(page) == 16 && id(settings_tab) == 2) id(draw_screen).execute();
             }
           }
-          if (!id(boot_splash) && id(bt_on) && !id(ble_hid_connected) && !id(ble_scanning) && !id(apps).ble_ota_active() && !id(ble_saved_bda).empty()) {
+          {
             static uint32_t last_reconn = 0;
-            if (millis() - last_reconn >= 20000UL) {
+            static int reconn_attempts = 0;
+            if (!id(bt_on) || id(ble_hid_connected) || id(ble_scanning)) {
+              reconn_attempts = 0;
+              last_reconn = 0;
+            } else if (!id(boot_splash) && !id(apps).ble_ota_active() && !id(ble_saved_bda).empty() &&
+                       reconn_attempts < 10 && (last_reconn == 0 || millis() - last_reconn >= 60000UL)) {
               last_reconn = millis();
+              reconn_attempts++;
               unsigned int b[6] = {0};
               if (id(ble_gattc_if) != ESP_GATT_IF_NONE &&
                   sscanf(id(ble_saved_bda).c_str(), "%02X:%02X:%02X:%02X:%02X:%02X",

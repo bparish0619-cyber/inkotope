@@ -1830,9 +1830,11 @@ void InkApp::ha_call(const std::string &service, const std::vector<std::pair<std
   ::esphome::inkapp::ha_call(service, data);
 }
 void InkApp::wifi_toggle() { wifi_set_enabled(!wifi_enabled()); }
+void InkApp::wifi_set_enabled(bool on) { ::esphome::inkapp::wifi_set_enabled(on); }
 int InkApp::wifi_rssi() const { return ::esphome::inkapp::wifi_rssi(); }
 bool InkApp::wifi_power_save() const { return ::esphome::inkapp::wifi_power_save(); }
 void InkApp::wifi_set_power_save(bool on) { ::esphome::inkapp::wifi_set_power_save(on); }
+bool InkApp::audio_busy() const { return ::esphome::inkapp::audio_busy(); }
 bool InkApp::ble_ota_start() { return ::esphome::inkapp::ble_ota_start(); }
 void InkApp::ble_ota_stop() { ::esphome::inkapp::ble_ota_stop(); }
 bool InkApp::ble_ota_active() const { return ::esphome::inkapp::ble_ota_active(); }
